@@ -26,14 +26,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -97,6 +101,9 @@ fun ReportsScreen(
     var txToVoid by remember { mutableStateOf<TransactionWithItems?>(null) }
     var pinProtectedAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var profitUnlocked by remember { mutableStateOf(false) }
+    var showExportMenu by remember { mutableStateOf(false) }
+    var showPdfProfitDialog by remember { mutableStateOf(false) }
+    var pendingPdfIncludeProfit by remember { mutableStateOf(true) }
 
     val pinRequired = uiState.settings.adminPinEnabled && uiState.settings.adminPinHash.isNotBlank()
 
@@ -113,6 +120,10 @@ fun ReportsScreen(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
     ) { uri -> uri?.let { viewModel.exportDailyReport(it) } }
+
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri -> uri?.let { viewModel.exportPdfReport(it, includeProfit = pendingPdfIncludeProfit) } }
 
     val btPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -178,18 +189,59 @@ fun ReportsScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        FilledTonalButton(
-                            onClick = {
-                                exportReportLauncher.launch("Laporan_KasirKu_${uiState.selectedDateKey}.xlsx")
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("export_daily_report_button")
-                        ) {
-                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Ekspor")
+                        Box {
+                            FilledTonalButton(
+                                onClick = { showExportMenu = true },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("export_daily_report_button")
+                            ) {
+                                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Ekspor")
+                            }
+                            DropdownMenu(
+                                expanded = showExportMenu,
+                                onDismissRequest = { showExportMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Ekspor PDF (1 Lembar)") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.PictureAsPdf,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        showExportMenu = false
+                                        if (pinRequired && !profitUnlocked) {
+                                            showPdfProfitDialog = true
+                                        } else {
+                                            pendingPdfIncludeProfit = true
+                                            exportPdfLauncher.launch(
+                                                "Laporan_KasirKu_${uiState.selectedPeriod.name}_${uiState.selectedDateKey}.pdf"
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("export_pdf_menu_item")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Ekspor Excel (.xlsx)") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.TableChart,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showExportMenu = false
+                                        exportReportLauncher.launch("Laporan_KasirKu_${uiState.selectedDateKey}.xlsx")
+                                    },
+                                    modifier = Modifier.testTag("export_xlsx_menu_item")
+                                )
+                            }
                         }
                     }
                 }
@@ -643,6 +695,41 @@ fun ReportsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { txToVoid = null }) { Text("Tutup") }
+            }
+        )
+    }
+
+    if (showPdfProfitDialog) {
+        AlertDialog(
+            onDismissRequest = { showPdfProfitDialog = false },
+            title = { Text("Ekspor Laporan PDF") },
+            text = {
+                Text("PIN Admin sedang aktif. Ingin menyertakan angka Laba Bersih & Laba Kotor pada laporan PDF 1 lembar ini?")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showPdfProfitDialog = false
+                    runWithOptionalPin {
+                        profitUnlocked = true
+                        pendingPdfIncludeProfit = true
+                        exportPdfLauncher.launch(
+                            "Laporan_KasirKu_${uiState.selectedPeriod.name}_${uiState.selectedDateKey}.pdf"
+                        )
+                    }
+                }) {
+                    Text("Buka dengan PIN")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showPdfProfitDialog = false
+                    pendingPdfIncludeProfit = false
+                    exportPdfLauncher.launch(
+                        "Laporan_KasirKu_${uiState.selectedPeriod.name}_${uiState.selectedDateKey}.pdf"
+                    )
+                }) {
+                    Text("Tanpa Laba")
+                }
             }
         )
     }

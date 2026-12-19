@@ -13,23 +13,28 @@ import com.example.data.preferences.StoreSettingsRepository
 import com.example.data.repository.CartEntry
 import com.example.data.repository.PosRepository
 import com.example.printer.BluetoothPrinterManager
+import com.example.ui.components.ProductListItem
+import com.example.ui.components.toListItem
 import com.example.util.FormatUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @Immutable
 data class PosUiState(
-    val products: List<ProductEntity> = emptyList(),
+    val products: List<ProductListItem> = emptyList(),
     val categories: List<String> = emptyList(),
     val selectedCategory: String = "Semua",
-    val searchQuery: String = "",
     val cartItems: List<CartEntry> = emptyList(),
     val cartQtyByProductId: Map<Long, Int> = emptyMap(),
     val heldOrders: List<HeldOrderEntity> = emptyList(),
@@ -46,11 +51,14 @@ data class PosUiState(
     val statusMessage: String? = null
 )
 
+@OptIn(FlowPreview::class)
 class PosViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = PosRepository(KasirDatabase.getInstance(application))
     private val settingsRepo = StoreSettingsRepository(application)
 
-    private val searchQuery = MutableStateFlow("")
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery
+
     private val selectedCategory = MutableStateFlow("Semua")
     private val cartMap = MutableStateFlow<Map<Long, CartEntry>>(emptyMap())
     private val discountAmount = MutableStateFlow(0L)
@@ -64,21 +72,36 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     private var lastUnrecognizedTimeMs: Long = 0L
     private var unrecognizedStrikeCount: Int = 0
 
+    // Precompute formatted prices, stock labels, and lowercase search tokens once per DB emission.
+    private val productListItemsFlow = repository.allProducts
+        .map { products -> products.map { it.toListItem() } }
+        .flowOn(Dispatchers.Default)
+
+    private val debouncedQueryFlow = _searchQuery
+        .map { it.trim().lowercase() }
+        .debounce(90L)
+        .distinctUntilChanged()
+
     private val filterFlow = combine(
-        repository.allProducts,
+        productListItemsFlow,
         repository.allCategories,
-        searchQuery,
+        debouncedQueryFlow,
         selectedCategory
-    ) { products, categories, query, cat ->
-        val q = query.trim()
-        val filtered = products.filter { product ->
-            val matchesCat = cat == "Semua" || product.category.equals(cat, ignoreCase = true)
-            val matchesQuery = q.isEmpty() ||
-                product.name.contains(q, ignoreCase = true) ||
-                product.barcode.contains(q, ignoreCase = true)
-            matchesCat && matchesQuery
+    ) { items, categories, qLower, cat ->
+        val catLower = cat.lowercase()
+        val isAll = cat == "Semua"
+        val filtered = if (isAll && qLower.isEmpty()) {
+            items
+        } else {
+            items.filter { item ->
+                val matchesCat = isAll || item.categoryLower == catLower
+                val matchesQuery = qLower.isEmpty() ||
+                    item.nameLower.contains(qLower) ||
+                    item.barcodeLower.contains(qLower)
+                matchesCat && matchesQuery
+            }
         }
-        Triple(filtered, listOf("Semua") + categories.distinct(), Pair(query, cat))
+        Triple(filtered, listOf("Semua") + categories.distinct(), cat)
     }.flowOn(Dispatchers.Default)
 
     private val transientFlow = combine(
@@ -104,7 +127,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         cartAndOrdersFlow,
         settingsRepo.settingsFlow,
         transientFlow
-    ) { (filteredProducts, categories, queryAndCat), (cart, discount, heldOrders), settings, transient ->
+    ) { (filteredProducts, categories, cat), (cart, discount, heldOrders), settings, transient ->
         val entries = cart.values.toList()
         val qtyMap = entries.associate { it.product.id to it.quantity }
         val subtotal = entries.sumOf { it.subtotal }
@@ -118,8 +141,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         PosUiState(
             products = filteredProducts,
             categories = categories,
-            selectedCategory = queryAndCat.second,
-            searchQuery = queryAndCat.first,
+            selectedCategory = cat,
             cartItems = entries,
             cartQtyByProductId = qtyMap,
             heldOrders = heldOrders,
@@ -144,7 +166,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         )
 
     fun onSearchQueryChange(query: String) {
-        searchQuery.value = query
+        _searchQuery.value = query
     }
 
     fun onCategorySelected(category: String) {

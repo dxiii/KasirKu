@@ -6,8 +6,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -63,9 +64,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -78,9 +81,14 @@ import com.example.R
 import com.example.data.local.ProductEntity
 import com.example.ui.components.BarcodeScannerDialog
 import com.example.ui.components.ProductEditorDialog
+import com.example.ui.components.ProductListItem
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.util.FormatUtils
+
+private val PosCardShape = RoundedCornerShape(12.dp)
+private val PosBadgeShape = RoundedCornerShape(6.dp)
+private val PosQtyBadgeShape = RoundedCornerShape(999.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,6 +105,14 @@ fun PosScreen(
     var showPaymentDialog by remember { mutableStateOf(false) }
     var showHeldOrdersDialog by remember { mutableStateOf(false) }
     var quickCreateBarcode by remember { mutableStateOf<String?>(null) }
+    // Synchronous local state ensures zero-latency IME composing spans and prevents scrambled text.
+    var searchInput by rememberSaveable { mutableStateOf(viewModel.searchQuery.value) }
+
+    LaunchedEffect(Unit) {
+        if (searchInput != viewModel.searchQuery.value) {
+            viewModel.onSearchQueryChange(searchInput)
+        }
+    }
 
     LaunchedEffect(uiState.statusMessage) {
         uiState.statusMessage?.let { msg ->
@@ -142,7 +158,7 @@ fun PosScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Kasir Offline v2.0 • 120Hz",
+                                text = "Kasir Offline v1.1.1 • 120Hz",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -191,13 +207,19 @@ fun PosScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     OutlinedTextField(
-                        value = uiState.searchQuery,
-                        onValueChange = viewModel::onSearchQueryChange,
+                        value = searchInput,
+                        onValueChange = { newText ->
+                            searchInput = newText
+                            viewModel.onSearchQueryChange(newText)
+                        },
                         placeholder = { Text(stringResource(R.string.search_products_hint)) },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         trailingIcon = {
-                            if (uiState.searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
+                            if (searchInput.isNotEmpty()) {
+                                IconButton(onClick = {
+                                    searchInput = ""
+                                    viewModel.onSearchQueryChange("")
+                                }) {
                                     Icon(Icons.Filled.Clear, contentDescription = "Hapus pencarian")
                                 }
                             }
@@ -233,8 +255,9 @@ fun PosScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         if (uiState.products.isEmpty()) {
                             PosEmptyCatalogState(
-                                hasSearchQuery = uiState.searchQuery.isNotBlank() || uiState.selectedCategory != "Semua",
+                                hasSearchQuery = searchInput.isNotBlank() || uiState.selectedCategory != "Semua",
                                 onClearFilter = {
+                                    searchInput = ""
                                     viewModel.onSearchQueryChange("")
                                     viewModel.onCategorySelected("Semua")
                                 },
@@ -242,6 +265,9 @@ fun PosScreen(
                                 onOpenScanner = { showScanner = true }
                             )
                         } else {
+                            val onAddProduct = remember(viewModel) {
+                                { entity: ProductEntity -> viewModel.addProductToCart(entity) }
+                            }
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(gridColumns),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -255,11 +281,12 @@ fun PosScreen(
                                     items = uiState.products,
                                     key = { it.id },
                                     contentType = { "pos_product" }
-                                ) { product ->
+                                ) { item ->
+                                    val qtyInCart = uiState.cartQtyByProductId[item.id] ?: 0
                                     PosProductCard(
-                                        product = product,
-                                        qtyInCart = uiState.cartQtyByProductId[product.id] ?: 0,
-                                        onClick = { viewModel.addProductToCart(product) }
+                                        item = item,
+                                        qtyInCart = qtyInCart,
+                                        onClick = { onAddProduct(item.entity) }
                                     )
                                 }
                             }
@@ -483,131 +510,124 @@ fun PosScreen(
 
 @Composable
 private fun PosProductCard(
-    product: ProductEntity,
+    item: ProductListItem,
     qtyInCart: Int,
     onClick: () -> Unit
 ) {
     val isSelected = qtyInCart > 0
-    val hasWholesale = product.wholesalePrice > 0L && product.wholesaleMinQty > 0
+    val colors = MaterialTheme.colorScheme
+    val cardColor = if (isSelected) colors.primaryContainer.copy(alpha = 0.35f) else colors.surface
+    val borderColor = if (isSelected) colors.primary else colors.outlineVariant
+    val borderWidth = if (isSelected) 1.5.dp else 1.dp
 
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        color = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(
-            width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            }
-        ),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(PosCardShape)
+            .background(cardColor)
+            .border(width = borderWidth, color = borderColor, shape = PosCardShape)
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.weight(1f, fill = false)
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f, fill = false)
+                Box(
+                    modifier = Modifier
+                        .background(colors.surfaceVariant, PosBadgeShape)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                    Text(
+                        text = item.category,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (item.hasWholesale) {
+                    Box(
+                        modifier = Modifier
+                            .background(colors.tertiaryContainer, PosBadgeShape)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = product.category,
+                            text = "Grosir",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    if (hasWholesale) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
-                            Text(
-                                text = "Grosir",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (qtyInCart > 0) {
-                    Badge(containerColor = MaterialTheme.colorScheme.primary) {
-                        Text(
-                            text = "${qtyInCart}x",
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = colors.onTertiaryContainer
                         )
                     }
                 }
             }
 
-            Text(
-                text = product.name,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                minLines = 2
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = FormatUtils.formatRupiah(product.price),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Stok: ${product.stock} ${product.unit}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (product.stock <= 5) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-
+            if (isSelected) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
-                        .background(
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                            shape = CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
+                        .background(colors.primary, PosQtyBadgeShape)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
+                    Text(
+                        text = "${qtyInCart}x",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onPrimary
                     )
                 }
+            }
+        }
+
+        Text(
+            text = item.name,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            minLines = 2
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.priceText,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primary,
+                    maxLines = 1
+                )
+                Text(
+                    text = item.stockText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (item.isLowStock) colors.tertiary else colors.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .background(
+                        color = colors.primary.copy(alpha = 0.12f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }

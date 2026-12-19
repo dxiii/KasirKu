@@ -1,4 +1,4 @@
-# KasirKu v1.1.0
+# KasirKu v1.1.1
 
 Aplikasi kasir (Point of Sale / POS) Android yang berjalan **100% offline** dengan tampilan minimalis modern, ringan, dan mendukung layar **120 Hz / 120 fps**. Dibangun menggunakan **Kotlin** dan **Jetpack Compose (Material Design 3)**.
 
@@ -9,7 +9,7 @@ Aplikasi kasir (Point of Sale / POS) Android yang berjalan **100% offline** deng
 File `.apk` hasil build otomatis tersedia di halaman **Releases** repositori GitHub ini:
 
 1. Buka tab **Releases** di sisi kanan halaman repositori GitHub.
-2. Pilih rilis terbaru (**Latest** / `v2.0`).
+2. Pilih rilis terbaru (**Latest** / `v1.1.1`).
 3. Unduh file **`KasirKu-*.apk`** pada bagian **Assets**, lalu pasang di perangkat Android Anda (minimal Android 7.0 / API 24).
 
 > **Build Otomatis (GitHub Actions):** Workflow `.github/workflows/build-release.yml` akan otomatis menjalankan unit test dan membangun APK ke halaman **Releases** setiap kali ada *push* ke branch `main`, pembuatan tag versi (`v*`), atau dijalankan manual dari tab **Actions → Build & Release APK → Run workflow**.
@@ -18,7 +18,13 @@ File `.apk` hasil build otomatis tersedia di halaman **Releases** repositori Git
 
 ---
 
-## Apa yang Baru di v2.0
+## Apa yang Baru di v1.1.1
+
+- **Perbaikan Bug Kolom Pencarian:** mengetik cepat pada kolom pencarian nama barang di tab **Kasir** dan **Produk** kini sinkron secara instan tanpa huruf teracak atau kursor melompat.
+- **Scroll 120 Hz Lebih Halus (Ribuan Produk):** pemformatan harga Rupiah dipercepat, data tampilan produk diproses di *background thread*, dan kartu produk diringankan agar scroll tetap mulus pada katalog besar.
+- **Ekspor Laporan PDF 1 Lembar Profesional:** menu **Ekspor** di tab **Laporan** kini mendukung ekspor laporan penjualan 1 halaman A4 lengkap dengan ringkasan KPI, grafik penjualan per jam, grafik donat metode pembayaran, tabel produk terlaris, rekonsiliasi kas, pengeluaran, kasbon, dan ringkasan transaksi (opsi sertakan/sembunyikan laba sesuai PIN Admin).
+
+## Apa yang Baru di v1.1.0
 
 - **Performa Ringan & 120 Hz / 120 fps:** otomatis memilih mode *refresh rate* tertinggi yang sesuai resolusi layar, pemfilteran daftar produk/laporan di *background thread* (`Dispatchers.Default`), serta daftar yang lebih halus dengan model `@Immutable` dan `contentType`.
 - **Simpan Sementara Keranjang (Hold / Pending Orders):** tahan transaksi yang sedang berlangsung dan lanjutkan kembali tanpa kehilangan item atau diskon.

@@ -365,5 +365,71 @@ class KasirLogicTest {
         assertEquals(250000L, restoredSettings.openingCash)
         backupFile.delete()
     }
+
+    @Test
+    fun `fast rupiah formatter handles zero, negative, and large amounts`() {
+        assertEquals("Rp 0", FormatUtils.formatRupiah(0L))
+        assertEquals("Rp 1.500", FormatUtils.formatRupiah(1500L))
+        assertEquals("Rp 1.250.000", FormatUtils.formatRupiah(1250000L))
+        assertEquals("-Rp 5.000", FormatUtils.formatRupiah(-5000L))
+        assertEquals("1.500", FormatUtils.formatNumber(1500L))
+        assertEquals("15rb", FormatUtils.formatRupiahShort(15000L))
+    }
+
+    @Test
+    fun `pdf report exporter renders single page report and charts without error`() {
+        val bitmap = android.graphics.Bitmap.createBitmap(595, 842, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+
+        val reportData = com.example.data.importer.SalesPdfReportData(
+            periodTitle = "Laporan Harian",
+            dateRangeLabel = "Hari Ini • Sabtu, 19 Des 2026",
+            settings = StoreSettings(storeName = "Warna Mart", storeAddress = "Desa Gucialit", openingCash = 100000L),
+            summary = com.example.data.local.DailySummaryProjection(
+                transactionCount = 2,
+                totalItems = 5,
+                totalRevenue = 85000L,
+                totalCost = 50000L
+            ),
+            grossProfit = 35000L,
+            netProfit = 25000L,
+            averageOrderValue = 42500L,
+            totalExpenses = 10000L,
+            cashSales = 55000L,
+            expectedCashInDrawer = 145000L,
+            unpaidKasbon = emptyList(),
+            unpaidKasbonTotal = 0L,
+            expenses = listOf(
+                com.example.data.local.ExpenseEntity(
+                    dateKey = "2026-12-19",
+                    title = "Beli Kantong",
+                    amount = 10000L,
+                    note = "",
+                    createdAt = System.currentTimeMillis()
+                )
+            ),
+            hourlySales = listOf(
+                com.example.data.local.HourlySalesProjection(hourOfDay = 10, transactionCount = 1, totalRevenue = 55000L),
+                com.example.data.local.HourlySalesProjection(hourOfDay = 14, transactionCount = 1, totalRevenue = 30000L)
+            ),
+            paymentBreakdown = listOf(
+                com.example.data.local.PaymentBreakdownProjection("TUNAI", 1, 55000L),
+                com.example.data.local.PaymentBreakdownProjection("QRIS", 1, 30000L)
+            ),
+            topProducts = listOf(
+                com.example.data.local.TopProductProjection("Kopi Susu", 3, 55000L),
+                com.example.data.local.TopProductProjection("Roti Bakar", 2, 30000L)
+            ),
+            transactions = emptyList(),
+            includeProfit = true,
+            appVersion = "1.1.1"
+        )
+
+        com.example.data.importer.ReportPdfExporter.drawSinglePageReport(canvas, reportData)
+        assertEquals(595, bitmap.width)
+        assertEquals(842, bitmap.height)
+        bitmap.recycle()
+    }
 }
+
 

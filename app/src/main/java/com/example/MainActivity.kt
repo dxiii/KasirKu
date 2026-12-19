@@ -5,6 +5,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -226,7 +229,11 @@ fun KasirKuApp() {
                 ) {
                     NavHost(
                         navController = navController,
-                        startDestination = PosRoute
+                        startDestination = PosRoute,
+                        enterTransition = { fadeIn(animationSpec = tween(110)) },
+                        exitTransition = { fadeOut(animationSpec = tween(90)) },
+                        popEnterTransition = { fadeIn(animationSpec = tween(110)) },
+                        popExitTransition = { fadeOut(animationSpec = tween(90)) }
                     ) {
                         composable<PosRoute> {
                             PosScreen(

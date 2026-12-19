@@ -16,25 +16,30 @@ import com.example.data.preferences.StoreSettings
 import com.example.data.preferences.StoreSettingsRepository
 import com.example.data.repository.PosRepository
 import com.example.printer.BluetoothPrinterManager
+import com.example.ui.components.ProductListItem
+import com.example.ui.components.toListItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Immutable
 data class ProductsUiState(
-    val products: List<ProductEntity> = emptyList(),
+    val products: List<ProductListItem> = emptyList(),
     val totalProductCount: Int = 0,
     val lowStockCount: Int = 0,
     val categories: List<String> = emptyList(),
     val stockMovements: List<StockMovementEntity> = emptyList(),
     val settings: StoreSettings = StoreSettings(),
-    val searchQuery: String = "",
     val selectedCategory: String = "Semua",
     val lowStockOnly: Boolean = false,
     val pendingImportUri: Uri? = null,
@@ -44,11 +49,14 @@ data class ProductsUiState(
     val statusMessage: String? = null
 )
 
+@OptIn(FlowPreview::class)
 class ProductsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = PosRepository(KasirDatabase.getInstance(application))
     private val settingsRepo = StoreSettingsRepository(application)
 
-    private val searchQuery = MutableStateFlow("")
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery
+
     private val selectedCategory = MutableStateFlow("Semua")
     private val lowStockOnly = MutableStateFlow(false)
     private val pendingImportUri = MutableStateFlow<Uri?>(null)
@@ -57,29 +65,46 @@ class ProductsViewModel(application: Application) : AndroidViewModel(application
     private val isBusy = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow<String?>(null)
 
+    private val productListItemsFlow = repository.allProducts
+        .map { list ->
+            val items = list.map { it.toListItem() }
+            val lowCount = items.count { it.isLowStock }
+            Triple(items, list.size, lowCount)
+        }
+        .flowOn(Dispatchers.Default)
+
+    private val debouncedQueryFlow = _searchQuery
+        .map { it.trim().lowercase() }
+        .debounce(90L)
+        .distinctUntilChanged()
+
     private val filterFlow = combine(
-        repository.allProducts,
+        productListItemsFlow,
         repository.allCategories,
-        searchQuery,
+        debouncedQueryFlow,
         selectedCategory,
         lowStockOnly
-    ) { allProducts, categories, query, cat, lowOnly ->
-        val q = query.trim()
-        val filtered = allProducts.filter { p ->
-            val matchCat = cat == "Semua" || p.category.equals(cat, ignoreCase = true)
-            val matchLow = !lowOnly || p.stock <= 5
-            val matchQuery = q.isEmpty() ||
-                p.name.contains(q, ignoreCase = true) ||
-                p.barcode.contains(q, ignoreCase = true) ||
-                p.category.contains(q, ignoreCase = true)
-            matchCat && matchLow && matchQuery
+    ) { (allItems, totalCount, lowCount), categories, qLower, cat, lowOnly ->
+        val catLower = cat.lowercase()
+        val isAll = cat == "Semua"
+        val filtered = if (isAll && !lowOnly && qLower.isEmpty()) {
+            allItems
+        } else {
+            allItems.filter { p ->
+                val matchCat = isAll || p.categoryLower == catLower
+                val matchLow = !lowOnly || p.isLowStock
+                val matchQuery = qLower.isEmpty() ||
+                    p.nameLower.contains(qLower) ||
+                    p.barcodeLower.contains(qLower) ||
+                    p.categoryLower.contains(qLower)
+                matchCat && matchLow && matchQuery
+            }
         }
         ProductListSnapshot(
             filtered = filtered,
-            totalCount = allProducts.size,
-            lowStockCount = allProducts.count { it.stock <= 5 },
+            totalCount = totalCount,
+            lowStockCount = lowCount,
             categories = listOf("Semua") + categories.distinct(),
-            query = query,
             selectedCat = cat,
             lowOnly = lowOnly
         )
@@ -108,7 +133,6 @@ class ProductsViewModel(application: Application) : AndroidViewModel(application
             categories = listSnap.categories,
             stockMovements = movements,
             settings = settings,
-            searchQuery = listSnap.query,
             selectedCategory = listSnap.selectedCat,
             lowStockOnly = listSnap.lowOnly,
             pendingImportUri = importSnap.uri,
@@ -126,7 +150,7 @@ class ProductsViewModel(application: Application) : AndroidViewModel(application
         )
 
     fun onSearchQueryChange(query: String) {
-        searchQuery.value = query
+        _searchQuery.value = query
     }
 
     fun onCategorySelected(category: String) {
@@ -259,11 +283,10 @@ class ProductsViewModel(application: Application) : AndroidViewModel(application
     }
 
     private data class ProductListSnapshot(
-        val filtered: List<ProductEntity>,
+        val filtered: List<ProductListItem>,
         val totalCount: Int,
         val lowStockCount: Int,
         val categories: List<String>,
-        val query: String,
         val selectedCat: String,
         val lowOnly: Boolean
     )

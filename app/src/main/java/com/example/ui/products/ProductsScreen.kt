@@ -4,7 +4,8 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,8 +75,11 @@ import com.example.printer.BluetoothPrinterManager
 import com.example.ui.components.AdminPinVerifyDialog
 import com.example.ui.components.ExcelImportDialog
 import com.example.ui.components.ProductEditorDialog
+import com.example.ui.components.ProductListItem
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.util.FormatUtils
+
+private val ProductCardShape = RoundedCornerShape(12.dp)
+private val ProductBadgeShape = RoundedCornerShape(6.dp)
 
 @Composable
 fun ProductsScreen(
@@ -91,6 +96,14 @@ fun ProductsScreen(
     var productToDelete by remember { mutableStateOf<ProductEntity?>(null) }
     var pendingLabelPrint by remember { mutableStateOf<Pair<ProductEntity, Int>?>(null) }
     var pinProtectedAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // Synchronous local state eliminates IME composing lag & scrambled characters on fast typing.
+    var searchInput by rememberSaveable { mutableStateOf(viewModel.searchQuery.value) }
+
+    LaunchedEffect(Unit) {
+        if (searchInput != viewModel.searchQuery.value) {
+            viewModel.onSearchQueryChange(searchInput)
+        }
+    }
 
     fun runWithOptionalPin(action: () -> Unit) {
         if (uiState.settings.adminPinEnabled && uiState.settings.adminPinHash.isNotBlank()) {
@@ -228,20 +241,28 @@ fun ProductsScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             OutlinedTextField(
-                value = uiState.searchQuery,
-                onValueChange = viewModel::onSearchQueryChange,
+                value = searchInput,
+                onValueChange = { newText ->
+                    searchInput = newText
+                    viewModel.onSearchQueryChange(newText)
+                },
                 placeholder = { Text(stringResource(R.string.search_products_hint)) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (uiState.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
+                    if (searchInput.isNotEmpty()) {
+                        IconButton(onClick = {
+                            searchInput = ""
+                            viewModel.onSearchQueryChange("")
+                        }) {
                             Icon(Icons.Filled.Clear, contentDescription = "Hapus")
                         }
                     }
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("products_search_input")
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -318,12 +339,12 @@ fun ProductsScreen(
                         items = uiState.products,
                         key = { it.id },
                         contentType = { "product_card" }
-                    ) { product ->
+                    ) { item ->
                         ProductManageCard(
-                            product = product,
-                            onAdjustStock = { stockTargetProduct = product },
-                            onEdit = { runWithOptionalPin { editingProduct = product } },
-                            onDelete = { runWithOptionalPin { productToDelete = product } }
+                            item = item,
+                            onAdjustStock = { stockTargetProduct = item.entity },
+                            onEdit = { runWithOptionalPin { editingProduct = item.entity } },
+                            onDelete = { runWithOptionalPin { productToDelete = item.entity } }
                         )
                     }
                 }
@@ -425,109 +446,110 @@ fun ProductsScreen(
 
 @Composable
 private fun ProductManageCard(
-    product: ProductEntity,
+    item: ProductListItem,
     onAdjustStock: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
+    val colors = MaterialTheme.colorScheme
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.surface, ProductCardShape)
+            .border(1.dp, colors.outlineVariant, ProductCardShape)
+            .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = product.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (product.wholesalePrice > 0L && product.wholesaleMinQty > 0) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
-                            Text(
-                                text = "Grosir ≥${product.wholesaleMinQty}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
+                Text(
+                    text = item.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (item.hasWholesale) {
+                    Box(
+                        modifier = Modifier
+                            .background(colors.tertiaryContainer, ProductBadgeShape)
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = item.wholesaleBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onTertiaryContainer,
+                            maxLines = 1
+                        )
                     }
                 }
-
-                if (product.barcode.isNotBlank()) {
-                    Text(
-                        text = product.barcode,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = FormatUtils.formatRupiah(product.price),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Stok: ${product.stock} ${product.unit}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = if (product.stock <= 5) FontWeight.SemiBold else FontWeight.Normal,
-                        color = when {
-                            product.stock <= 0 -> MaterialTheme.colorScheme.error
-                            product.stock <= 5 -> MaterialTheme.colorScheme.tertiary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
             }
 
-            IconButton(onClick = onAdjustStock) {
-                Icon(
-                    imageVector = Icons.Filled.Inventory,
-                    contentDescription = "Atur stok & cetak label",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
+            if (item.barcode.isNotEmpty()) {
+                Text(
+                    text = item.barcode,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1
                 )
             }
-            IconButton(onClick = onEdit) {
-                Icon(
-                    imageVector = Icons.Filled.Edit,
-                    contentDescription = "Ubah ${product.name}",
-                    modifier = Modifier.size(20.dp)
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = item.priceText,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primary,
+                    maxLines = 1
+                )
+                Text(
+                    text = item.stockText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (item.isLowStock) FontWeight.SemiBold else FontWeight.Normal,
+                    color = when {
+                        item.isOutOfStock -> colors.error
+                        item.isLowStock -> colors.tertiary
+                        else -> colors.onSurfaceVariant
+                    },
+                    maxLines = 1
                 )
             }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Filled.DeleteOutline,
-                    contentDescription = "Hapus ${product.name}",
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+        }
+
+        IconButton(onClick = onAdjustStock) {
+            Icon(
+                imageVector = Icons.Filled.Inventory,
+                contentDescription = "Atur stok & cetak label",
+                tint = colors.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        IconButton(onClick = onEdit) {
+            Icon(
+                imageVector = Icons.Filled.Edit,
+                contentDescription = "Ubah ${item.name}",
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        IconButton(onClick = onDelete) {
+            Icon(
+                imageVector = Icons.Filled.DeleteOutline,
+                contentDescription = "Hapus ${item.name}",
+                tint = colors.error,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

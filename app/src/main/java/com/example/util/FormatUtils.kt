@@ -1,6 +1,5 @@
 package com.example.util
 
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -10,13 +9,49 @@ object FormatUtils {
     private val indonesiaLocale = Locale.forLanguageTag("id-ID")
 
     fun formatRupiah(amount: Long): String {
-        val formatter = NumberFormat.getNumberInstance(indonesiaLocale)
-        return "Rp ${formatter.format(amount)}"
+        val sb = StringBuilder(18)
+        if (amount < 0L) {
+            sb.append('-')
+        }
+        sb.append("Rp ")
+        appendGroupedNumber(sb, if (amount < 0L) -amount else amount)
+        return sb.toString()
+    }
+
+    fun formatRupiahShort(amount: Long): String {
+        val abs = if (amount < 0L) -amount else amount
+        val sign = if (amount < 0L) "-" else ""
+        return when {
+            abs >= 1_000_000_000L -> String.format(indonesiaLocale, "%s%.1fM", sign, abs / 1_000_000_000.0)
+            abs >= 1_000_000L -> String.format(indonesiaLocale, "%s%.1fjt", sign, abs / 1_000_000.0)
+            abs >= 1_000L -> String.format(indonesiaLocale, "%s%drb", sign, abs / 1_000L)
+            else -> "$sign$abs"
+        }
     }
 
     fun formatNumber(amount: Long): String {
-        val formatter = NumberFormat.getNumberInstance(indonesiaLocale)
-        return formatter.format(amount)
+        val sb = StringBuilder(14)
+        if (amount < 0L) {
+            sb.append('-')
+        }
+        appendGroupedNumber(sb, if (amount < 0L) -amount else amount)
+        return sb.toString()
+    }
+
+    private fun appendGroupedNumber(sb: StringBuilder, value: Long) {
+        if (value == Long.MIN_VALUE) {
+            sb.append("9.223.372.036.854.775.808")
+            return
+        }
+        val digits = value.toString()
+        val len = digits.length
+        for (i in 0 until len) {
+            sb.append(digits[i])
+            val remaining = len - i - 1
+            if (remaining > 0 && remaining % 3 == 0) {
+                sb.append('.')
+            }
+        }
     }
 
     fun todayDateKey(): String {

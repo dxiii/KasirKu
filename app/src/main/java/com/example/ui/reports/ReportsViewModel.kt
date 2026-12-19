@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.importer.ReportPdfExporter
+import com.example.data.importer.SalesPdfReportData
 import com.example.data.importer.SpreadsheetExporter
 import com.example.data.local.DailySummaryProjection
 import com.example.data.local.ExpenseEntity
@@ -48,6 +50,7 @@ data class ReportsUiState(
     val netProfit: Long = 0L,
     val averageOrderValue: Long = 0L,
     val totalExpenses: Long = 0L,
+    val cashSales: Long = 0L,
     val expectedCashInDrawer: Long = 0L,
     val expenses: List<ExpenseEntity> = emptyList(),
     val unpaidKasbon: List<TransactionWithItems> = emptyList(),
@@ -128,6 +131,7 @@ class ReportsViewModel(application: Application) : AndroidViewModel(application)
             netProfit = netProfit,
             averageOrderValue = avg,
             totalExpenses = full.totalExpenses,
+            cashSales = cashSales,
             expectedCashInDrawer = expectedCash,
             expenses = full.expenses,
             unpaidKasbon = full.unpaidKasbon,
@@ -251,6 +255,55 @@ class ReportsViewModel(application: Application) : AndroidViewModel(application)
                 statusMessage.value = "Laporan $label berhasil diekspor ke Excel (.xlsx)."
             } catch (e: Exception) {
                 statusMessage.value = "Gagal mengekspor laporan: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    fun exportPdfReport(uri: Uri, includeProfit: Boolean) {
+        val state = uiState.value
+        val periodTitle = when (state.selectedPeriod) {
+            ReportPeriod.DAILY -> "Laporan Harian"
+            ReportPeriod.WEEKLY -> "Laporan Mingguan (7 Hari)"
+            ReportPeriod.MONTHLY -> "Laporan Bulanan (30 Hari)"
+        }
+        val dateRangeLabel = if (state.selectedPeriod == ReportPeriod.DAILY) {
+            FormatUtils.formatDisplayDate(state.selectedDateKey)
+        } else {
+            "${state.startDateKey} s/d ${state.selectedDateKey}"
+        }
+        val reportData = SalesPdfReportData(
+            periodTitle = periodTitle,
+            dateRangeLabel = dateRangeLabel,
+            settings = state.settings,
+            summary = state.summary,
+            grossProfit = state.grossProfit,
+            netProfit = state.netProfit,
+            averageOrderValue = state.averageOrderValue,
+            totalExpenses = state.totalExpenses,
+            cashSales = state.cashSales,
+            expectedCashInDrawer = state.expectedCashInDrawer,
+            unpaidKasbon = state.unpaidKasbon,
+            unpaidKasbonTotal = state.unpaidKasbonTotal,
+            expenses = state.expenses,
+            hourlySales = state.hourlySales,
+            paymentBreakdown = state.paymentBreakdown,
+            topProducts = state.topProducts,
+            transactions = state.transactions,
+            includeProfit = includeProfit,
+            appVersion = "1.1.1"
+        )
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    ReportPdfExporter.exportSalesReportPdf(
+                        context = getApplication(),
+                        uri = uri,
+                        data = reportData
+                    )
+                }
+                statusMessage.value = "Laporan PDF 1 lembar berhasil diekspor."
+            } catch (e: Exception) {
+                statusMessage.value = "Gagal mengekspor PDF: ${e.localizedMessage}"
             }
         }
     }
