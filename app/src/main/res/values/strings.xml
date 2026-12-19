@@ -1,0 +1,54 @@
+<resources>
+    <string name="app_name">KasirKu</string>
+
+    <!-- Navigation -->
+    <string name="nav_pos">Kasir</string>
+    <string name="nav_products">Produk</string>
+    <string name="nav_reports">Laporan</string>
+    <string name="nav_settings">Pengaturan</string>
+
+    <!-- Common -->
+    <string name="search_products_hint">Cari nama atau barcode…</string>
+    <string name="all_categories">Semua</string>
+    <string name="cancel">Batal</string>
+    <string name="save">Simpan</string>
+    <string name="delete">Hapus</string>
+    <string name="edit">Ubah</string>
+    <string name="close">Tutup</string>
+    <string name="confirm">Konfirmasi</string>
+    <string name="scan_barcode">Scan Barcode</string>
+    <string name="add_product">Tambah Barang</string>
+    <string name="import_excel">Impor Excel / DB</string>
+    <string name="export_data">Ekspor Data</string>
+
+    <!-- POS -->
+    <string name="pos_empty_title">Belum Ada Barang di Katalog</string>
+    <string name="pos_empty_subtitle">Impor daftar barang dan harga dari file Excel (.xlsx, .xls, .csv) atau database PC Anda, atau tambah barang secara manual.</string>
+    <string name="cart_title">Keranjang Belanja</string>
+    <string name="cart_empty">Keranjang masih kosong. Tap barang atau scan barcode untuk memulai transaksi.</string>
+    <string name="checkout_action">Bayar</string>
+    <string name="clear_cart">Kosongkan</string>
+    <string name="payment_title">Pembayaran</string>
+    <string name="payment_method">Metode Pembayaran</string>
+    <string name="cash_received">Uang Diterima</string>
+    <string name="change_due">Kembalian</string>
+    <string name="complete_sale">Selesaikan Transaksi</string>
+
+    <!-- Scanner -->
+    <string name="scanner_title">Pindai Barcode / QR</string>
+    <string name="scanner_hint">Arahkan kamera ke barcode 1D atau QR Code produk</string>
+    <string name="camera_permission_title">Izin Kamera Diperlukan</string>
+    <string name="camera_permission_desc">KasirKu membutuhkan akses kamera untuk memindai barcode 1D dan QR Code barang secara langsung.</string>
+    <string name="grant_permission">Izinkan Kamera</string>
+
+    <!-- Printer -->
+    <string name="print_receipt">Cetak Struk</string>
+    <string name="share_receipt">Bagikan Struk</string>
+    <string name="printer_settings">Printer Thermal Bluetooth</string>
+    <string name="test_print">Tes Cetak</string>
+
+    <!-- Reports -->
+    <string name="reports_title">Laporan Penjualan</string>
+    <string name="today">Hari Ini</string>
+    <string name="export_report">Ekspor Laporan</string>
+</resources>

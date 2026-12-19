@@ -1,0 +1,638 @@
+package com.example.ui.pos
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.R
+import com.example.data.local.ProductEntity
+import com.example.ui.components.BarcodeScannerDialog
+import com.example.ui.components.ProductEditorDialog
+import com.example.ui.components.ReceiptPreviewDialog
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.util.FormatUtils
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PosScreen(
+    onNavigateToProducts: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+    viewModel: PosViewModel = viewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var showScanner by remember { mutableStateOf(false) }
+    var showCompactCartSheet by remember { mutableStateOf(false) }
+    var showPaymentDialog by remember { mutableStateOf(false) }
+    var quickCreateBarcode by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uiState.statusMessage) {
+        uiState.statusMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusMessage()
+        }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            val isWideScreen = maxWidth >= 720.dp
+            val gridColumns = when {
+                maxWidth >= 1000.dp -> 3
+                maxWidth >= 600.dp -> 2
+                else -> 2
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // Catalog Column
+                Column(
+                    modifier = Modifier
+                        .weight(if (isWideScreen) 0.62f else 1f)
+                        .fillMaxHeight()
+                ) {
+                    // Header + Quick Camera Scan CTA
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = uiState.settings.storeName,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Kasir Offline • Scan & Transaksi",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                viewModel.clearScannerFeedback()
+                                showScanner = true
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("pos_scan_barcode_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCodeScanner,
+                                contentDescription = stringResource(R.string.scan_barcode),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Scan")
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Search Bar
+                    OutlinedTextField(
+                        value = uiState.searchQuery,
+                        onValueChange = viewModel::onSearchQueryChange,
+                        placeholder = { Text(stringResource(R.string.search_products_hint)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = null
+                            )
+                        },
+                        trailingIcon = {
+                            if (uiState.searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Clear,
+                                        contentDescription = "Hapus pencarian"
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pos_search_input")
+                    )
+
+                    // Category Filter Chips
+                    if (uiState.categories.size > 1) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(vertical = 2.dp)
+                        ) {
+                            items(uiState.categories) { cat ->
+                                FilterChip(
+                                    selected = uiState.selectedCategory == cat,
+                                    onClick = { viewModel.onCategorySelected(cat) },
+                                    label = { Text(cat) }
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Product Grid or Empty State
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (uiState.products.isEmpty()) {
+                            PosEmptyCatalogState(
+                                hasSearchQuery = uiState.searchQuery.isNotBlank() || uiState.selectedCategory != "Semua",
+                                onClearFilter = {
+                                    viewModel.onSearchQueryChange("")
+                                    viewModel.onCategorySelected("Semua")
+                                },
+                                onOpenProducts = onNavigateToProducts,
+                                onOpenScanner = { showScanner = true }
+                            )
+                        } else {
+                            val qtyMap = remember(uiState.cartItems) {
+                                uiState.cartItems.associate { it.product.id to it.quantity }
+                            }
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(gridColumns),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(
+                                    bottom = if (!isWideScreen && uiState.totalItemCount > 0) 88.dp else 16.dp
+                                ),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(uiState.products, key = { it.id }) { product ->
+                                    PosProductCard(
+                                        product = product,
+                                        qtyInCart = qtyMap[product.id] ?: 0,
+                                        onClick = { viewModel.addProductToCart(product) }
+                                    )
+                                }
+                            }
+                        }
+
+                        // Compact Phone Floating Cart Summary Bar
+                        if (!isWideScreen) {
+                            this@Column.AnimatedVisibility(
+                                visible = uiState.totalItemCount > 0,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 8.dp)
+                            ) {
+                                Surface(
+                                    onClick = { showCompactCartSheet = true },
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    tonalElevation = 8.dp,
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("compact_cart_summary_bar")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.2f),
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.ShoppingBag,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column {
+                                                Text(
+                                                    text = "${uiState.totalItemCount} barang di keranjang",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                                Text(
+                                                    text = "Tap untuk lihat & bayar",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = FormatUtils.formatRupiah(uiState.totalAmount),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Tablet / Foldable Side-by-Side Live Cart Panel
+                if (isWideScreen) {
+                    CartPanelContent(
+                        uiState = uiState,
+                        onUpdateQty = viewModel::updateCartQuantity,
+                        onClearCart = viewModel::clearCart,
+                        onOpenPayment = { showPaymentDialog = true },
+                        modifier = Modifier
+                            .weight(0.38f)
+                            .fillMaxHeight()
+                    )
+                }
+            }
+        }
+    }
+
+    if (showCompactCartSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showCompactCartSheet = false },
+            sheetState = sheetState
+        ) {
+            CartPanelContent(
+                uiState = uiState,
+                onUpdateQty = viewModel::updateCartQuantity,
+                onClearCart = {
+                    viewModel.clearCart()
+                    showCompactCartSheet = false
+                },
+                onOpenPayment = {
+                    showCompactCartSheet = false
+                    showPaymentDialog = true
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    if (showPaymentDialog) {
+        PaymentCheckoutDialog(
+            uiState = uiState,
+            onDiscountChange = viewModel::setDiscount,
+            onConfirmPayment = { paid, method, note ->
+                showPaymentDialog = false
+                viewModel.checkout(paid, method, note)
+            },
+            onDismiss = { showPaymentDialog = false }
+        )
+    }
+
+    if (showScanner) {
+        val existingQtyInCart = uiState.pendingScannedProduct?.let { pending ->
+            uiState.cartItems.firstOrNull { it.product.id == pending.id }?.quantity ?: 0
+        } ?: 0
+
+        BarcodeScannerDialog(
+            allowContinuousMode = true,
+            lastFeedbackMessage = uiState.scannerFeedback,
+            pendingProduct = uiState.pendingScannedProduct,
+            existingQtyInCart = existingQtyInCart,
+            isScanningPaused = uiState.pendingScannedProduct != null ||
+                uiState.unrecognizedBarcode != null ||
+                quickCreateBarcode != null,
+            onBarcodesDetected = { codes, fromManualInput ->
+                viewModel.handleBarcodesDetected(codes, fromManualInput)
+            },
+            onConfirmPendingProduct = { qty ->
+                viewModel.confirmPendingScannedProduct(qty)
+            },
+            onCancelPendingProduct = {
+                viewModel.cancelPendingScannedProduct()
+            },
+            onDismiss = {
+                showScanner = false
+                viewModel.clearScannerFeedback()
+            }
+        )
+    }
+
+    // Prompt if scanned barcode isn't in catalog yet
+    uiState.unrecognizedBarcode?.let { missingCode ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissUnrecognizedBarcode,
+            title = { Text("Barcode Belum Terdaftar") },
+            text = {
+                Text("Kode \"$missingCode\" belum ada di database barang. Ingin menambahkannya sekarang?")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showScanner = false
+                    viewModel.dismissUnrecognizedBarcode()
+                    quickCreateBarcode = missingCode
+                }) {
+                    Text("Tambah Barang")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissUnrecognizedBarcode) {
+                    Text("Tutup")
+                }
+            }
+        )
+    }
+
+    quickCreateBarcode?.let { code ->
+        ProductEditorDialog(
+            prefilledBarcode = code,
+            onSave = { product ->
+                viewModel.saveQuickProductAndAddToCart(product)
+                quickCreateBarcode = null
+            },
+            onDismiss = { quickCreateBarcode = null }
+        )
+    }
+
+    uiState.completedTransaction?.let { txWithItems ->
+        ReceiptPreviewDialog(
+            transactionWithItems = txWithItems,
+            settings = uiState.settings,
+            onOpenPrinterSettings = {
+                viewModel.dismissCompletedTransaction()
+                onNavigateToSettings()
+            },
+            onDismiss = viewModel::dismissCompletedTransaction
+        )
+    }
+}
+
+@Composable
+private fun PosProductCard(
+    product: ProductEntity,
+    qtyInCart: Int,
+    onClick: () -> Unit
+) {
+    val isSelected = qtyInCart > 0
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        tonalElevation = if (isSelected) 3.dp else 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = product.category,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
+                if (qtyInCart > 0) {
+                    Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                        Text(
+                            text = "${qtyInCart}x",
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = product.name,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                minLines = 2
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = FormatUtils.formatRupiah(product.price),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Stok: ${product.stock} ${product.unit}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (product.stock <= 5) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PosEmptyCatalogState(
+    hasSearchQuery: Boolean,
+    onClearFilter: () -> Unit,
+    onOpenProducts: () -> Unit,
+    onOpenScanner: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+            modifier = Modifier.size(72.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Inventory2,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = if (hasSearchQuery) "Barang Tidak Ditemukan" else stringResource(R.string.pos_empty_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = if (hasSearchQuery) {
+                "Coba kata kunci lain atau scan barcode langsung menggunakan kamera."
+            } else {
+                stringResource(R.string.pos_empty_subtitle)
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+        if (hasSearchQuery) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = onClearFilter) {
+                    Text("Reset Filter")
+                }
+                Button(onClick = onOpenScanner) {
+                    Text("Scan Barcode")
+                }
+            }
+        } else {
+            FilledTonalButton(
+                onClick = onOpenProducts,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("empty_go_to_products_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.UploadFile,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Impor Excel / Tambah Barang")
+            }
+        }
+    }
+}

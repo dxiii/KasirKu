@@ -1,0 +1,6 @@
+{
+  "name": "KasirKu",
+  "description": "Aplikasi kasir POS offline dengan pemindai barcode/QR kamera, impor Excel/CSV, laporan penjualan harian otomatis, dan cetak struk printer thermal Bluetooth.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
