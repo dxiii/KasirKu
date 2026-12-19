@@ -2,18 +2,23 @@ package com.example.ui.reports
 
 import android.app.Application
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.importer.SpreadsheetExporter
 import com.example.data.local.DailySummaryProjection
+import com.example.data.local.ExpenseEntity
 import com.example.data.local.HourlySalesProjection
 import com.example.data.local.KasirDatabase
 import com.example.data.local.PaymentBreakdownProjection
 import com.example.data.local.TopProductProjection
+import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionWithItems
 import com.example.data.preferences.StoreSettings
 import com.example.data.preferences.StoreSettingsRepository
 import com.example.data.repository.PosRepository
+import com.example.printer.BluetoothPrinterManager
+import com.example.printer.ShiftReportPrintData
 import com.example.util.FormatUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,15 +27,31 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+enum class ReportPeriod(val label: String, val daysSpan: Int) {
+    DAILY("Harian", 1),
+    WEEKLY("7 Hari", 7),
+    MONTHLY("30 Hari", 30)
+}
+
+@Immutable
 data class ReportsUiState(
     val selectedDateKey: String = FormatUtils.todayDateKey(),
+    val selectedPeriod: ReportPeriod = ReportPeriod.DAILY,
+    val startDateKey: String = FormatUtils.todayDateKey(),
     val summary: DailySummaryProjection = DailySummaryProjection(0, 0, 0, 0),
     val grossProfit: Long = 0L,
+    val netProfit: Long = 0L,
     val averageOrderValue: Long = 0L,
+    val totalExpenses: Long = 0L,
+    val expectedCashInDrawer: Long = 0L,
+    val expenses: List<ExpenseEntity> = emptyList(),
+    val unpaidKasbon: List<TransactionWithItems> = emptyList(),
+    val unpaidKasbonTotal: Long = 0L,
     val hourlySales: List<HourlySalesProjection> = emptyList(),
     val topProducts: List<TopProductProjection> = emptyList(),
     val paymentBreakdown: List<PaymentBreakdownProjection> = emptyList(),
@@ -45,17 +66,31 @@ class ReportsViewModel(application: Application) : AndroidViewModel(application)
     private val settingsRepo = StoreSettingsRepository(application)
 
     private val selectedDateKey = MutableStateFlow(FormatUtils.todayDateKey())
+    private val selectedPeriod = MutableStateFlow(ReportPeriod.DAILY)
     private val statusMessage = MutableStateFlow<String?>(null)
 
-    private val reportDataFlow = selectedDateKey.flatMapLatest { dateKey ->
-        combine(
-            repository.getDailySummary(dateKey),
-            repository.getHourlySales(dateKey),
-            repository.getTopProductsByDate(dateKey),
-            repository.getPaymentBreakdownByDate(dateKey),
-            repository.getTransactionsByDate(dateKey)
+    private val rangeFlow = combine(selectedDateKey, selectedPeriod) { endKey, period ->
+        val startKey = if (period.daysSpan <= 1) endKey else FormatUtils.shiftDateKey(endKey, -(period.daysSpan - 1))
+        Triple(startKey, endKey, period)
+    }
+
+    private val reportDataFlow = rangeFlow.flatMapLatest { (startKey, endKey, period) ->
+        val baseFlow = combine(
+            repository.getSummaryInRange(startKey, endKey),
+            repository.getHourlySalesInRange(startKey, endKey),
+            repository.getTopProductsInRange(startKey, endKey),
+            repository.getPaymentBreakdownInRange(startKey, endKey),
+            repository.getTransactionsInRange(startKey, endKey)
         ) { summary, hourly, topProducts, paymentBreakdown, transactions ->
-            ReportBundle(dateKey, summary, hourly, topProducts, paymentBreakdown, transactions)
+            ReportCoreBundle(startKey, endKey, period, summary, hourly, topProducts, paymentBreakdown, transactions)
+        }
+        combine(
+            baseFlow,
+            repository.getExpensesInRange(startKey, endKey),
+            repository.getTotalExpensesInRange(startKey, endKey),
+            repository.unpaidKasbonTransactions
+        ) { core, expenses, totalExpenses, kasbon ->
+            ReportFullBundle(core, expenses, totalExpenses, kasbon)
         }
     }
 
@@ -63,35 +98,62 @@ class ReportsViewModel(application: Application) : AndroidViewModel(application)
         reportDataFlow,
         settingsRepo.settingsFlow,
         statusMessage
-    ) { bundle, settings, msg ->
-        val completedTax = bundle.transactions
-            .filter { it.transaction.status == "COMPLETED" }
+    ) { full, settings, msg ->
+        val core = full.core
+        val completedTax = core.transactions
+            .filter { it.transaction.status == TransactionEntity.STATUS_COMPLETED }
             .sumOf { it.transaction.taxAmount }
-        val profit = (bundle.summary.totalRevenue - completedTax - bundle.summary.totalCost).coerceAtLeast(0L)
-        val avg = if (bundle.summary.transactionCount > 0) {
-            bundle.summary.totalRevenue / bundle.summary.transactionCount
+        val cashSales = core.transactions
+            .filter {
+                it.transaction.status == TransactionEntity.STATUS_COMPLETED &&
+                    it.transaction.paymentStatus == TransactionEntity.PAYMENT_PAID &&
+                    it.transaction.paymentMethod == "TUNAI"
+            }
+            .sumOf { it.transaction.totalAmount }
+
+        val grossProfit = (core.summary.totalRevenue - completedTax - core.summary.totalCost).coerceAtLeast(0L)
+        val netProfit = grossProfit - full.totalExpenses
+        val avg = if (core.summary.transactionCount > 0) {
+            core.summary.totalRevenue / core.summary.transactionCount
         } else 0L
+        val expectedCash = (settings.openingCash + cashSales - full.totalExpenses).coerceAtLeast(0L)
+        val unpaidTotal = full.unpaidKasbon.sumOf { it.transaction.totalAmount }
 
         ReportsUiState(
-            selectedDateKey = bundle.dateKey,
-            summary = bundle.summary,
-            grossProfit = profit,
+            selectedDateKey = core.endKey,
+            selectedPeriod = core.period,
+            startDateKey = core.startKey,
+            summary = core.summary,
+            grossProfit = grossProfit,
+            netProfit = netProfit,
             averageOrderValue = avg,
-            hourlySales = bundle.hourly,
-            topProducts = bundle.topProducts,
-            paymentBreakdown = bundle.paymentBreakdown,
-            transactions = bundle.transactions,
+            totalExpenses = full.totalExpenses,
+            expectedCashInDrawer = expectedCash,
+            expenses = full.expenses,
+            unpaidKasbon = full.unpaidKasbon,
+            unpaidKasbonTotal = unpaidTotal,
+            hourlySales = core.hourly,
+            topProducts = core.topProducts,
+            paymentBreakdown = core.paymentBreakdown,
+            transactions = core.transactions,
             settings = settings,
             statusMessage = msg
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = ReportsUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = ReportsUiState()
+        )
+
+    fun setPeriod(period: ReportPeriod) {
+        selectedPeriod.value = period
+    }
 
     fun shiftDate(daysDelta: Int) {
-        selectedDateKey.value = FormatUtils.shiftDateKey(selectedDateKey.value, daysDelta)
+        val step = daysDelta * selectedPeriod.value.daysSpan
+        selectedDateKey.value = FormatUtils.shiftDateKey(selectedDateKey.value, step)
     }
 
     fun selectDateMillis(millis: Long) {
@@ -102,6 +164,27 @@ class ReportsViewModel(application: Application) : AndroidViewModel(application)
         selectedDateKey.value = FormatUtils.todayDateKey()
     }
 
+    fun addExpense(title: String, amount: Long, note: String) {
+        viewModelScope.launch {
+            repository.addExpense(selectedDateKey.value, title, amount, note)
+            statusMessage.value = "Pengeluaran \"$title\" dicatat."
+        }
+    }
+
+    fun deleteExpense(expenseId: Long) {
+        viewModelScope.launch {
+            repository.deleteExpense(expenseId)
+            statusMessage.value = "Pengeluaran dihapus."
+        }
+    }
+
+    fun settleKasbon(transactionId: Long, paymentMethod: String) {
+        viewModelScope.launch {
+            repository.settleKasbon(transactionId, paymentMethod)
+            statusMessage.value = "Kasbon berhasil dilunasi ($paymentMethod)."
+        }
+    }
+
     fun voidTransaction(txWithItems: TransactionWithItems) {
         viewModelScope.launch {
             repository.voidTransaction(txWithItems)
@@ -109,20 +192,63 @@ class ReportsViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun printShiftReport() {
+        val state = uiState.value
+        if (state.settings.printerAddress.isBlank()) {
+            statusMessage.value = "Pilih printer Bluetooth di Pengaturan terlebih dahulu."
+            return
+        }
+        val periodLabel = if (state.selectedPeriod == ReportPeriod.DAILY) {
+            state.selectedDateKey
+        } else {
+            "${state.startDateKey} s/d ${state.selectedDateKey}"
+        }
+        val data = ShiftReportPrintData(
+            periodLabel = periodLabel,
+            transactionCount = state.summary.transactionCount,
+            totalItems = state.summary.totalItems,
+            totalRevenue = state.summary.totalRevenue,
+            grossProfit = state.grossProfit,
+            totalExpenses = state.totalExpenses,
+            openingCash = state.settings.openingCash,
+            expectedCashInDrawer = state.expectedCashInDrawer,
+            unpaidKasbonTotal = state.unpaidKasbonTotal,
+            paymentLines = state.paymentBreakdown.map { it.paymentMethod to it.totalRevenue }
+        )
+        viewModelScope.launch {
+            val res = BluetoothPrinterManager.printShiftReport(
+                context = getApplication(),
+                printerAddress = state.settings.printerAddress,
+                report = data,
+                settings = state.settings
+            )
+            res.onSuccess {
+                statusMessage.value = "Struk Tutup Kasir berhasil dicetak."
+            }.onFailure { err ->
+                statusMessage.value = err.localizedMessage ?: "Gagal mencetak laporan."
+            }
+        }
+    }
+
     fun exportDailyReport(uri: Uri) {
-        val dateKey = selectedDateKey.value
+        val state = uiState.value
+        val label = if (state.selectedPeriod == ReportPeriod.DAILY) {
+            state.selectedDateKey
+        } else {
+            "${state.startDateKey}_${state.selectedDateKey}"
+        }
         viewModelScope.launch {
             try {
-                val transactions = repository.getTransactionsByDateOnce(dateKey)
+                val transactions = repository.getTransactionsInRangeOnce(state.startDateKey, state.selectedDateKey)
                 withContext(Dispatchers.IO) {
                     SpreadsheetExporter.exportDailyReportToXlsx(
                         context = getApplication(),
                         uri = uri,
-                        dateKey = dateKey,
+                        dateKey = label,
                         transactions = transactions
                     )
                 }
-                statusMessage.value = "Laporan $dateKey berhasil diekspor ke Excel (.xlsx)."
+                statusMessage.value = "Laporan $label berhasil diekspor ke Excel (.xlsx)."
             } catch (e: Exception) {
                 statusMessage.value = "Gagal mengekspor laporan: ${e.localizedMessage}"
             }
@@ -133,12 +259,21 @@ class ReportsViewModel(application: Application) : AndroidViewModel(application)
         statusMessage.value = null
     }
 
-    private data class ReportBundle(
-        val dateKey: String,
+    private data class ReportCoreBundle(
+        val startKey: String,
+        val endKey: String,
+        val period: ReportPeriod,
         val summary: DailySummaryProjection,
         val hourly: List<HourlySalesProjection>,
         val topProducts: List<TopProductProjection>,
         val paymentBreakdown: List<PaymentBreakdownProjection>,
         val transactions: List<TransactionWithItems>
+    )
+
+    private data class ReportFullBundle(
+        val core: ReportCoreBundle,
+        val expenses: List<ExpenseEntity>,
+        val totalExpenses: Long,
+        val unpaidKasbon: List<TransactionWithItems>
     )
 }

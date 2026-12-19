@@ -1,6 +1,6 @@
-# KasirKu
+# KasirKu v2.0
 
-Aplikasi kasir (Point of Sale / POS) Android yang berjalan **100% offline** dengan tampilan minimalis modern, dibangun menggunakan **Kotlin** dan **Jetpack Compose (Material Design 3)**.
+Aplikasi kasir (Point of Sale / POS) Android yang berjalan **100% offline** dengan tampilan minimalis modern, ringan, dan mendukung layar **120 Hz / 120 fps**. Dibangun menggunakan **Kotlin** dan **Jetpack Compose (Material Design 3)**.
 
 ---
 
@@ -9,21 +9,37 @@ Aplikasi kasir (Point of Sale / POS) Android yang berjalan **100% offline** deng
 File `.apk` hasil build otomatis tersedia di halaman **Releases** repositori GitHub ini:
 
 1. Buka tab **Releases** di sisi kanan halaman repositori GitHub.
-2. Pilih rilis terbaru (**Latest** / `v1.0.0`).
+2. Pilih rilis terbaru (**Latest** / `v2.0`).
 3. Unduh file **`KasirKu-*.apk`** pada bagian **Assets**, lalu pasang di perangkat Android Anda (minimal Android 7.0 / API 24).
 
-> **Build Otomatis (GitHub Actions):** Workflow `.github/workflows/build-release.yml` akan otomatis menjalankan pengujian dan membangun APK ke halaman **Releases** setiap kali ada *push* ke branch `main`, pembuatan tag versi (`v*`), atau dijalankan manual dari tab **Actions → Build & Release APK → Run workflow**.
+> **Build Otomatis (GitHub Actions):** Workflow `.github/workflows/build-release.yml` akan otomatis menjalankan unit test dan membangun APK ke halaman **Releases** setiap kali ada *push* ke branch `main`, pembuatan tag versi (`v*`), atau dijalankan manual dari tab **Actions → Build & Release APK → Run workflow**.
 >
 > Untuk menghasilkan **Release APK** yang ditandatangani kunci rilis Anda sendiri, tambahkan *Repository Secrets* berikut: `KEYSTORE_BASE64`, `STORE_PASSWORD`, dan `KEY_PASSWORD`. Jika belum diatur, workflow otomatis membangun APK yang tetap siap diinstal menggunakan *debug keystore*.
 
 ---
 
+## Apa yang Baru di v2.0
+
+- **Performa Ringan & 120 Hz / 120 fps:** otomatis memilih mode *refresh rate* tertinggi yang sesuai resolusi layar, pemfilteran daftar produk/laporan di *background thread* (`Dispatchers.Default`), serta daftar yang lebih halus dengan model `@Immutable` dan `contentType`.
+- **Simpan Sementara Keranjang (Hold / Pending Orders):** tahan transaksi yang sedang berlangsung dan lanjutkan kembali tanpa kehilangan item atau diskon.
+- **Diskon per Item & Harga Grosir Otomatis:** dukungan diskon nominal (`Rp`) atau persen (`%`) di tiap barang, serta harga grosir otomatis berdasarkan minimal kuantitas beli.
+- **Tampilan QRIS Toko Offline:** simpan gambar QRIS toko via Android Photo Picker dan tampilkan langsung (bisa diperbesar) saat pembayaran QRIS.
+- **Stok Masuk, Stok Keluar & Stok Opname:** penyesuaian stok lengkap dengan riwayat pergerakan otomatis dari penjualan maupun pembatalan (*void*).
+- **Cetak Label Barcode Thermal (Code128):** cetak label barcode produk langsung ke printer Bluetooth dengan jumlah salinan yang dapat diatur.
+- **Laporan Mingguan/Bulanan, Tutup Kasir (Z-Report) & Pengeluaran:** pantau omzet multi-periode, catat modal awal kas laci, pengeluaran operasional, estimasi kas di laci, dan laba bersih.
+- **Piutang / Kasbon Pelanggan:** catat transaksi belum lunas dengan nama pelanggan dan lunasi dalam satu ketuk.
+- **Backup & Restore Offline (`.zip`):** cadangkan dan pulihkan seluruh database, pengaturan toko, hingga gambar QRIS tanpa koneksi internet.
+- **PIN Admin (SHA-256 salted):** proteksi opsional untuk laba bersih, edit/hapus produk, hapus pengeluaran, dan pembatalan transaksi.
+
+---
+
 ## Fitur Utama
 
-- **Kasir & Keranjang Belanja Offline**
-  - Pencarian cepat berdasarkan nama atau kode barcode serta filter kategori.
-  - Perhitungan otomatis subtotal, diskon transaksi, pajak/PPN (opsional), dan kembalian.
-  - Mendukung beberapa metode pembayaran: **TUNAI**, **QRIS**, **TRANSFER**, dan **DEBIT**.
+- **Kasir & Keranjang Belanja Offline (120 Hz Smooth)**
+  - Pencarian cepat dan pemfilteran ringan di *background thread* dengan dukungan **refresh rate tinggi hingga 120 Hz / 120 fps**.
+  - **Simpan Sementara (Hold / Pending Orders):** tunda transaksi pelanggan dan lanjutkan kembali kapan saja.
+  - **Diskon per Item & Harga Grosir Otomatis:** atur diskon nominal (`Rp`) atau persen (`%`) per barang, serta harga grosir otomatis berdasarkan minimal pembelian.
+  - Metode pembayaran: **TUNAI**, **QRIS** (tampil gambar QRIS toko offline), **TRANSFER**, **DEBIT**, dan **KASBON (Piutang)**.
   - Tata letak adaptif untuk layar ponsel (bottom bar & keranjang bottom sheet) dan tablet/foldable (navigation rail & panel keranjang berdampingan).
 
 - **Pemindai Barcode 1D & QR Code (Kamera)**
@@ -32,33 +48,41 @@ File `.apk` hasil build otomatis tersedia di halaman **Releases** repositori Git
   - Kartu konfirmasi jumlah item (`-` / `+`) saat barcode terdeteksi untuk mencegah penambahan ganda yang tidak disengaja.
   - Pencocokan otomatis variasi angka nol di depan (UPC-A / EAN-13) dan pintasan tambah barang baru jika kode belum terdaftar.
 
-- **Impor & Ekspor Excel / Database PC**
-  - Mendukung impor daftar barang dan harga dari file **`.xlsx`**, **`.xls`**, **`.csv`**, maupun database **SQLite (`.db`, `.sqlite`, `.sqlite3`)** dari PC.
-  - Deteksi kolom otomatis dengan dialog pemetaan kolom manual, pemilihan tabel SQLite, serta pratinjau data sebelum impor.
-  - Opsi perbarui data barang otomatis jika barcode/nama sudah ada.
-  - Ekspor daftar barang (atau template kosong) dan laporan penjualan harian ke file **Excel (`.xlsx`)**.
+- **Manajemen Stok, Impor Excel & Label Barcode**
+  - **Stok Masuk, Stok Keluar & Stok Opname** lengkap dengan **Riwayat Pergerakan Stok** (termasuk pencatatan otomatis saat penjualan dan pembatalan/void).
+  - **Cetak Label Barcode Thermal (Code128)** langsung ke printer Bluetooth dengan jumlah salinan yang dapat dipilih.
+  - Impor daftar barang dan harga dari file **`.xlsx`**, **`.xls`**, **`.csv`**, maupun database **SQLite (`.db`, `.sqlite`, `.sqlite3`)** dari PC.
+  - Deteksi kolom otomatis, pemetaan kolom manual, pemilihan tabel SQLite, serta ekspor daftar barang & laporan penjualan ke **Excel (`.xlsx`)**.
 
 - **Cetak Struk Thermal Bluetooth (ESC/POS)**
   - Mendukung printer thermal Bluetooth **58 mm** (32 karakter/baris) dan **80 mm** (48 karakter/baris).
-  - Fitur cari perangkat *paired*, tes cetak, cetak ulang struk dari riwayat, cetak otomatis setelah checkout, serta bagikan struk sebagai teks.
-  - Kustomisasi header struk (nama toko, alamat, nomor telepon, catatan kaki).
+  - Cetak struk penjualan (termasuk diskon item, nama pelanggan & status KASBON), **Z-Report / Tutup Kasir**, dan **label barcode produk**.
+  - Kustomisasi header/footer struk dan cetak ulang dari riwayat transaksi.
 
-- **Laporan Penjualan Harian Otomatis**
-  - Ringkasan otomatis per tanggal: total omzet, estimasi laba kotor, rata-rata transaksi, jumlah transaksi sukses, dan total barang terjual.
-  - Grafik penjualan per jam, rincian metode pembayaran, dan daftar produk terlaris.
-  - Riwayat transaksi lengkap dengan opsi **Batalkan (Void)** yang mengembalikan stok secara otomatis.
+- **Laporan Harian/Mingguan/Bulanan, Shift & Kasbon**
+  - Pilihan periode laporan **Harian**, **Mingguan**, dan **Bulanan** dengan grafik penjualan per jam, rincian metode pembayaran, dan daftar produk terlaris.
+  - **Tutup Kasir / Shift (Z-Report):** catat modal awal kas laci, pengeluaran operasional, estimasi uang di laci, dan laba bersih.
+  - **Piutang / Kasbon Pelanggan:** daftar transaksi belum lunas dengan pelunasan satu ketuk.
+  - Riwayat transaksi lengkap dengan opsi **Batalkan (Void)** yang mengembalikan stok otomatis.
+
+- **Backup Offline & Keamanan PIN Admin**
+  - **Backup & Restore Offline (`.zip`):** simpan dan pulihkan seluruh database produk, transaksi, pergerakan stok, pengeluaran, pengaturan toko, dan gambar QRIS tanpa internet.
+  - **PIN Admin (SHA-256 salted):** opsional mengunci laba bersih, edit/hapus produk, hapus pengeluaran, dan pembatalan transaksi.
+  - **QRIS Toko Offline:** pilih gambar QRIS via Android Photo Picker (tanpa izin penyimpanan luas) untuk ditampilkan saat pembayaran QRIS.
 
 ---
 
 ## Teknologi yang Digunakan
 
 - **Bahasa:** Kotlin
-- **UI:** Jetpack Compose, Material Design 3, Navigation Compose (type-safe routes)
+- **UI & Performa:** Jetpack Compose, Material Design 3, Navigation Compose (type-safe routes), `@Immutable` state, & dukungan *high refresh rate* (hingga 120 Hz)
 - **Font Lokal:** Plus Jakarta Sans & JetBrains Mono
-- **Database Lokal:** Room (SQLite) & DataStore Preferences
+- **Database & Penyimpanan Lokal:** Room (SQLite v2 dengan migrasi `MIGRATION_1_2`), DataStore Preferences, & `kotlinx.serialization`
+- **Backup & Keamanan:** Arsip `.zip` offline (database, pengaturan, & gambar QRIS) serta *hashing* PIN Admin **SHA-256 salted**
 - **Kamera & Barcode:** CameraX & Google ML Kit Barcode Scanning (on-device)
+- **Media:** Android Photo Picker (`PickVisualMedia`) tanpa izin penyimpanan luas
 - **Impor Excel:** Parser OpenXML `.xlsx` bawaan, JXL (`.xls`), parser CSV, & SQLite reader
-- **Cetak Struk:** Bluetooth Classic SPP (ESC/POS)
+- **Cetak Thermal:** Bluetooth Classic SPP (ESC/POS: struk penjualan, Z-Report, & label barcode Code128)
 - **Pengujian:** JUnit, Robolectric, & Kotlin Coroutines Test
 
 ---
@@ -67,22 +91,23 @@ File `.apk` hasil build otomatis tersedia di halaman **Releases** repositori Git
 
 ```text
 app/src/main/java/com/example/
-├── MainActivity.kt               # Navigasi utama & tata letak adaptif
+├── MainActivity.kt               # Navigasi utama, tata letak adaptif, & konfigurasi 120 Hz
 ├── data/
+│   ├── backup/                   # BackupManager (ekspor/restore .zip & simpan gambar QRIS offline)
 │   ├── importer/                 # Parser Excel/CSV/SQLite & eksportir .xlsx
-│   ├── local/                    # Room entities, DAO, & KasirDatabase
-│   ├── preferences/              # StoreSettingsRepository (DataStore)
-│   └── repository/               # PosRepository (stok, checkout atomik, laporan)
-├── printer/                      # BluetoothPrinterManager (ESC/POS & pratinjau struk)
+│   ├── local/                    # Room entities (Product, Transaction, HeldOrder, StockMovement, Expense), DAO, & KasirDatabase v2
+│   ├── preferences/              # StoreSettingsRepository (DataStore: toko, printer, modal awal, QRIS, PIN Admin)
+│   └── repository/               # PosRepository (grosir, diskon item, hold, stok, kasbon, pengeluaran, laporan)
+├── printer/                      # BluetoothPrinterManager (ESC/POS struk, Z-Report, & label Code128)
 ├── ui/
-│   ├── components/               # BarcodeScannerDialog, ExcelImportDialog, ReceiptPreviewDialog, ProductEditorDialog
+│   ├── components/               # BarcodeScannerDialog, ExcelImportDialog, ReceiptPreviewDialog, ProductEditorDialog, AdminPinDialog
 │   ├── navigation/               # Definisi rute Navigation Compose
-│   ├── pos/                      # Layar Kasir, keranjang, pembayaran, & PosViewModel
-│   ├── products/                 # Manajemen katalog barang, impor/ekspor Excel
-│   ├── reports/                  # Laporan harian, grafik per jam, & riwayat transaksi
-│   ├── settings/                 # Pengaturan toko, pajak, & printer Bluetooth
+│   ├── pos/                      # Layar Kasir, keranjang, hold order, diskon item, QRIS, kasbon, & PosViewModel
+│   ├── products/                 # Manajemen katalog barang, impor/ekspor Excel, stok opname & riwayat stok
+│   ├── reports/                  # Laporan harian/mingguan/bulanan, Z-Report, pengeluaran, kasbon, & riwayat transaksi
+│   ├── settings/                 # Pengaturan toko, pajak, printer, modal awal, QRIS, PIN Admin, & backup/restore
 │   └── theme/                    # Palet warna, tipografi, & tema Material 3
-└── util/                         # Format Rupiah & utilitas tanggal/waktu
+└── util/                         # FormatUtils (Rupiah, tanggal/waktu) & PinHasher (SHA-256 salted)
 ```
 
 ---
@@ -91,7 +116,7 @@ app/src/main/java/com/example/
 
 ### Persyaratan
 - **Android Studio** terbaru (mendukung AGP `9.1.1`)
-- **JDK 11+**
+- **JDK 21** (atau JDK 11+ untuk kompilasi lokal)
 - Perangkat Android minimal **API 24 (Android 7.0)** (`targetSdk 37`)
 
 ### Build & Uji Lokal
@@ -110,7 +135,7 @@ app/src/main/java/com/example/
    ./gradlew :app:installDebug
    ```
 
-> **Catatan Izin:** Aplikasi hanya meminta izin **Kamera** (untuk pemindai barcode) dan **Bluetooth** (untuk printer thermal). Tidak ada izin penyimpanan luas karena impor/ekspor file menggunakan Storage Access Framework (`OpenDocument` & `CreateDocument`).
+> **Catatan Izin:** Aplikasi hanya meminta izin **Kamera** (untuk pemindai barcode) dan **Bluetooth** (untuk printer thermal). Tidak ada izin penyimpanan luas karena impor/ekspor Excel & backup `.zip` menggunakan Storage Access Framework (`OpenDocument` & `CreateDocument`), dan pemilihan gambar QRIS menggunakan **Android Photo Picker** (`PickVisualMedia`).
 
 ---
 

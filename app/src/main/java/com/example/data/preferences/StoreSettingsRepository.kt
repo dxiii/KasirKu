@@ -1,18 +1,24 @@
 package com.example.data.preferences
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "kasirku_settings")
 
+@Immutable
+@Serializable
 data class StoreSettings(
     val storeName: String = "Toko KasirKu",
     val storeAddress: String = "Jl. Merdeka No. 1",
@@ -23,7 +29,11 @@ data class StoreSettings(
     val printerName: String = "",
     val printerAddress: String = "",
     val paperWidthMm: Int = 58,
-    val autoPrintReceipt: Boolean = false
+    val autoPrintReceipt: Boolean = false,
+    val openingCash: Long = 0L,
+    val qrisImagePath: String = "",
+    val adminPinEnabled: Boolean = false,
+    val adminPinHash: String = ""
 )
 
 class StoreSettingsRepository(private val context: Context) {
@@ -38,6 +48,10 @@ class StoreSettingsRepository(private val context: Context) {
         val PRINTER_ADDRESS = stringPreferencesKey("printer_address")
         val PAPER_WIDTH_MM = intPreferencesKey("paper_width_mm")
         val AUTO_PRINT = booleanPreferencesKey("auto_print_receipt")
+        val OPENING_CASH = longPreferencesKey("opening_cash")
+        val QRIS_IMAGE_PATH = stringPreferencesKey("qris_image_path")
+        val ADMIN_PIN_ENABLED = booleanPreferencesKey("admin_pin_enabled")
+        val ADMIN_PIN_HASH = stringPreferencesKey("admin_pin_hash")
     }
 
     val settingsFlow: Flow<StoreSettings> = context.dataStore.data.map { prefs ->
@@ -51,9 +65,15 @@ class StoreSettingsRepository(private val context: Context) {
             printerName = prefs[Keys.PRINTER_NAME] ?: "",
             printerAddress = prefs[Keys.PRINTER_ADDRESS] ?: "",
             paperWidthMm = prefs[Keys.PAPER_WIDTH_MM] ?: 58,
-            autoPrintReceipt = prefs[Keys.AUTO_PRINT] ?: false
+            autoPrintReceipt = prefs[Keys.AUTO_PRINT] ?: false,
+            openingCash = prefs[Keys.OPENING_CASH] ?: 0L,
+            qrisImagePath = prefs[Keys.QRIS_IMAGE_PATH] ?: "",
+            adminPinEnabled = prefs[Keys.ADMIN_PIN_ENABLED] ?: false,
+            adminPinHash = prefs[Keys.ADMIN_PIN_HASH] ?: ""
         )
     }
+
+    suspend fun getSettingsOnce(): StoreSettings = settingsFlow.first()
 
     suspend fun updateStoreProfile(
         storeName: String,
@@ -87,6 +107,44 @@ class StoreSettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.PAPER_WIDTH_MM] = if (paperWidthMm == 80) 80 else 58
             prefs[Keys.AUTO_PRINT] = autoPrint
+        }
+    }
+
+    suspend fun updateOpeningCash(amount: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.OPENING_CASH] = amount.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun updateQrisImagePath(path: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.QRIS_IMAGE_PATH] = path
+        }
+    }
+
+    suspend fun updateAdminPin(enabled: Boolean, pinHash: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ADMIN_PIN_ENABLED] = enabled
+            prefs[Keys.ADMIN_PIN_HASH] = if (enabled) pinHash else ""
+        }
+    }
+
+    suspend fun restoreFromBackup(settings: StoreSettings, restoredQrisPath: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.STORE_NAME] = settings.storeName.ifBlank { "Toko KasirKu" }
+            prefs[Keys.STORE_ADDRESS] = settings.storeAddress
+            prefs[Keys.STORE_PHONE] = settings.storePhone
+            prefs[Keys.RECEIPT_FOOTER] = settings.receiptFooter.ifBlank { "Terima kasih telah berbelanja!" }
+            prefs[Keys.TAX_ENABLED] = settings.taxEnabled
+            prefs[Keys.TAX_PERCENT] = settings.taxPercent
+            prefs[Keys.PRINTER_NAME] = settings.printerName
+            prefs[Keys.PRINTER_ADDRESS] = settings.printerAddress
+            prefs[Keys.PAPER_WIDTH_MM] = if (settings.paperWidthMm == 80) 80 else 58
+            prefs[Keys.AUTO_PRINT] = settings.autoPrintReceipt
+            prefs[Keys.OPENING_CASH] = settings.openingCash
+            prefs[Keys.QRIS_IMAGE_PATH] = restoredQrisPath
+            prefs[Keys.ADMIN_PIN_ENABLED] = settings.adminPinEnabled
+            prefs[Keys.ADMIN_PIN_HASH] = settings.adminPinHash
         }
     }
 }

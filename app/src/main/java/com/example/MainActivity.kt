@@ -1,5 +1,6 @@
 package com.example
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -56,11 +57,46 @@ import com.example.ui.theme.KasirKuTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableHighRefreshRate()
         enableEdgeToEdge()
         setContent {
             KasirKuTheme {
                 KasirKuApp()
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        enableHighRefreshRate()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun enableHighRefreshRate() {
+        try {
+            val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                windowManager.defaultDisplay
+            } ?: return
+
+            val currentMode = currentDisplay.mode ?: return
+            // Pick highest refresh rate matching the active physical resolution (e.g., 120Hz / 144Hz / 90Hz)
+            val bestMode = currentDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+
+            val params = window.attributes
+            if (bestMode != null && params.preferredDisplayModeId != bestMode.modeId) {
+                params.preferredDisplayModeId = bestMode.modeId
+                params.preferredRefreshRate = bestMode.refreshRate
+                window.attributes = params
+            }
+        } catch (_: Exception) {
+            // Gracefully ignore if device/window doesn't expose display mode switching
         }
     }
 }

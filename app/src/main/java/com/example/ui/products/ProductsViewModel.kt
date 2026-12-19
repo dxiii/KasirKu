@@ -2,6 +2,7 @@ package com.example.ui.products
 
 import android.app.Application
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.importer.ColumnMapping
@@ -10,21 +11,29 @@ import com.example.data.importer.SpreadsheetExporter
 import com.example.data.importer.SpreadsheetParser
 import com.example.data.local.KasirDatabase
 import com.example.data.local.ProductEntity
+import com.example.data.local.StockMovementEntity
+import com.example.data.preferences.StoreSettings
+import com.example.data.preferences.StoreSettingsRepository
 import com.example.data.repository.PosRepository
+import com.example.printer.BluetoothPrinterManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@Immutable
 data class ProductsUiState(
     val products: List<ProductEntity> = emptyList(),
     val totalProductCount: Int = 0,
     val lowStockCount: Int = 0,
     val categories: List<String> = emptyList(),
+    val stockMovements: List<StockMovementEntity> = emptyList(),
+    val settings: StoreSettings = StoreSettings(),
     val searchQuery: String = "",
     val selectedCategory: String = "Semua",
     val lowStockOnly: Boolean = false,
@@ -37,6 +46,7 @@ data class ProductsUiState(
 
 class ProductsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = PosRepository(KasirDatabase.getInstance(application))
+    private val settingsRepo = StoreSettingsRepository(application)
 
     private val searchQuery = MutableStateFlow("")
     private val selectedCategory = MutableStateFlow("Semua")
@@ -54,10 +64,10 @@ class ProductsViewModel(application: Application) : AndroidViewModel(application
         selectedCategory,
         lowStockOnly
     ) { allProducts, categories, query, cat, lowOnly ->
+        val q = query.trim()
         val filtered = allProducts.filter { p ->
             val matchCat = cat == "Semua" || p.category.equals(cat, ignoreCase = true)
             val matchLow = !lowOnly || p.stock <= 5
-            val q = query.trim()
             val matchQuery = q.isEmpty() ||
                 p.name.contains(q, ignoreCase = true) ||
                 p.barcode.contains(q, ignoreCase = true) ||
@@ -73,7 +83,7 @@ class ProductsViewModel(application: Application) : AndroidViewModel(application
             selectedCat = cat,
             lowOnly = lowOnly
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     private val importFlow = combine(
         pendingImportUri,
@@ -85,12 +95,19 @@ class ProductsViewModel(application: Application) : AndroidViewModel(application
         ImportSnapshot(uri, sheet, mapping, busy, msg)
     }
 
-    val uiState: StateFlow<ProductsUiState> = combine(filterFlow, importFlow) { listSnap, importSnap ->
+    val uiState: StateFlow<ProductsUiState> = combine(
+        filterFlow,
+        importFlow,
+        repository.recentStockMovements,
+        settingsRepo.settingsFlow
+    ) { listSnap, importSnap, movements, settings ->
         ProductsUiState(
             products = listSnap.filtered,
             totalProductCount = listSnap.totalCount,
             lowStockCount = listSnap.lowStockCount,
             categories = listSnap.categories,
+            stockMovements = movements,
+            settings = settings,
             searchQuery = listSnap.query,
             selectedCategory = listSnap.selectedCat,
             lowStockOnly = listSnap.lowOnly,
@@ -100,11 +117,13 @@ class ProductsViewModel(application: Application) : AndroidViewModel(application
             isBusy = importSnap.busy,
             statusMessage = importSnap.msg
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = ProductsUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = ProductsUiState()
+        )
 
     fun onSearchQueryChange(query: String) {
         searchQuery.value = query
@@ -129,6 +148,35 @@ class ProductsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.deleteProduct(product)
             statusMessage.value = "Barang \"${product.name}\" dihapus."
+        }
+    }
+
+    fun adjustStock(product: ProductEntity, type: String, value: Int, note: String) {
+        viewModelScope.launch {
+            repository.adjustStock(product, type, value, note)
+            statusMessage.value = "Stok \"${product.name}\" diperbarui."
+        }
+    }
+
+    fun printBarcodeLabel(product: ProductEntity, copies: Int) {
+        val currentSettings = uiState.value.settings
+        if (currentSettings.printerAddress.isBlank()) {
+            statusMessage.value = "Pilih printer Bluetooth di Pengaturan terlebih dahulu."
+            return
+        }
+        viewModelScope.launch {
+            val res = BluetoothPrinterManager.printBarcodeLabel(
+                context = getApplication(),
+                printerAddress = currentSettings.printerAddress,
+                product = product,
+                copies = copies,
+                settings = currentSettings
+            )
+            res.onSuccess {
+                statusMessage.value = "$copies label barcode \"${product.name}\" dicetak."
+            }.onFailure { err ->
+                statusMessage.value = err.localizedMessage ?: "Gagal mencetak label."
+            }
         }
     }
 

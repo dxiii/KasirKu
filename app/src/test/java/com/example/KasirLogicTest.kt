@@ -179,4 +179,191 @@ class KasirLogicTest {
         assertNotNull(matched)
         assertEquals("Sabun Bayi", matched?.name)
     }
+
+    @Test
+    fun `wholesale pricing and item discount compute accurate subtotals`() = runTest {
+        repository.importProducts(
+            incoming = listOf(
+                ProductEntity(
+                    barcode = "8990001",
+                    name = "Mie Instan",
+                    category = "Makanan",
+                    price = 3500L,
+                    costPrice = 2500L,
+                    stock = 50,
+                    unit = "bks",
+                    wholesalePrice = 3000L,
+                    wholesaleMinQty = 5
+                )
+            ),
+            updateExisting = true
+        )
+        val product = repository.findProductByBarcode("8990001")!!
+
+        val retailEntry = CartEntry(product = product, quantity = 4, itemDiscount = 1000L)
+        assertEquals(false, retailEntry.isWholesaleActive)
+        assertEquals(3500L, retailEntry.effectiveUnitPrice)
+        assertEquals(13000L, retailEntry.subtotal)
+
+        val wholesaleEntry = CartEntry(product = product, quantity = 5, itemDiscount = 2000L)
+        assertEquals(true, wholesaleEntry.isWholesaleActive)
+        assertEquals(3000L, wholesaleEntry.effectiveUnitPrice)
+        assertEquals(13000L, wholesaleEntry.subtotal)
+
+        val tx = repository.completeCheckout(
+            cartItems = listOf(wholesaleEntry),
+            discount = 0L,
+            taxAmount = 0L,
+            paidAmount = 20000L,
+            paymentMethod = "TUNAI",
+            note = ""
+        )
+        assertEquals(13000L, tx.transaction.totalAmount)
+        assertEquals(2000L, tx.items.first().itemDiscount)
+        assertEquals(3000L, tx.items.first().unitPrice)
+    }
+
+    @Test
+    fun `hold and resume order preserves cart entries and item discounts`() = runTest {
+        val productId = repository.saveProduct(
+            ProductEntity(
+                barcode = "8990002",
+                name = "Gula Pasir 1kg",
+                category = "Sembako",
+                price = 18000L,
+                costPrice = 15000L,
+                stock = 20
+            )
+        )
+        val product = repository.findProductByBarcode("8990002")!!.copy(id = productId)
+        val cart = listOf(CartEntry(product = product, quantity = 2, itemDiscount = 1500L))
+
+        val heldId = repository.holdCurrentCart(
+            label = "Meja 3",
+            cartItems = cart,
+            discountAmount = 500L,
+            note = "Tunggu ambil dompet"
+        )
+        val heldList = repository.allHeldOrders.first()
+        assertEquals(1, heldList.size)
+        assertEquals(heldId, heldList.first().id)
+        assertEquals(34000L, heldList.first().totalAmount)
+
+        val decoded = repository.decodeHeldOrderItems(heldList.first())
+        assertEquals(1, decoded.size)
+        assertEquals(2, decoded.first().quantity)
+        assertEquals(1500L, decoded.first().itemDiscount)
+
+        repository.deleteHeldOrder(heldId)
+        assertEquals(0, repository.allHeldOrders.first().size)
+    }
+
+    @Test
+    fun `stock adjustments and sale void log movements accurately`() = runTest {
+        val id = repository.saveProduct(
+            ProductEntity(barcode = "8990003", name = "Beras 5kg", price = 72000L, stock = 10)
+        )
+        val p = repository.findProductByBarcode("8990003")!!.copy(id = id)
+
+        repository.adjustStock(p, com.example.data.local.StockMovementEntity.TYPE_IN, 5, "Restok supplier")
+        assertEquals(15, repository.findProductByBarcode("8990003")?.stock)
+
+        repository.adjustStock(p, com.example.data.local.StockMovementEntity.TYPE_OUT, 2, "Rusak")
+        assertEquals(13, repository.findProductByBarcode("8990003")?.stock)
+
+        repository.adjustStock(p, com.example.data.local.StockMovementEntity.TYPE_OPNAME, 12, "Stok opname")
+        assertEquals(12, repository.findProductByBarcode("8990003")?.stock)
+
+        val movements = repository.recentStockMovements.first()
+        assertEquals(3, movements.size)
+        assertEquals(com.example.data.local.StockMovementEntity.TYPE_OPNAME, movements.first().type)
+        assertEquals(-1, movements.first().delta)
+    }
+
+    @Test
+    fun `kasbon checkout stays unpaid until settled and expenses track range`() = runTest {
+        val id = repository.saveProduct(
+            ProductEntity(barcode = "8990004", name = "Minyak Goreng 2L", price = 36000L, costPrice = 30000L, stock = 8)
+        )
+        val p = repository.findProductByBarcode("8990004")!!.copy(id = id)
+
+        val tx = repository.completeCheckout(
+            cartItems = listOf(CartEntry(p, 2)),
+            discount = 0L,
+            taxAmount = 0L,
+            paidAmount = 0L,
+            paymentMethod = "KASBON",
+            note = "Bayar akhir pekan",
+            customerName = "Budi Santoso"
+        )
+        assertEquals(com.example.data.local.TransactionEntity.PAYMENT_UNPAID, tx.transaction.paymentStatus)
+        assertEquals(1, repository.unpaidKasbonTransactions.first().size)
+
+        val receipt = BluetoothPrinterManager.buildPlainTextReceipt(tx, StoreSettings(storeName = "Warung Budi"))
+        assertTrue(receipt.contains("Budi Santoso"))
+        assertTrue(receipt.contains("KASBON"))
+
+        repository.settleKasbon(tx.transaction.id, "TUNAI")
+        assertEquals(0, repository.unpaidKasbonTransactions.first().size)
+
+        val todayKey = FormatUtils.todayDateKey()
+        repository.addExpense(todayKey, "Beli Kantong Plastik", 15000L, "")
+        assertEquals(15000L, repository.getTotalExpensesInRange(todayKey, todayKey).first())
+    }
+
+    @Test
+    fun `pin hasher validates matching pin and rejects wrong pin`() {
+        val hash = com.example.util.PinHasher.hashPin("4826")
+        assertTrue(com.example.util.PinHasher.verifyPin("4826", hash))
+        assertEquals(false, com.example.util.PinHasher.verifyPin("1234", hash))
+        assertTrue(hash.length == 64 && hash != "4826")
+    }
+
+    @Test
+    fun `offline zip backup export and restore roundtrip preserves database and settings`() = runTest {
+        val settingsRepo = com.example.data.preferences.StoreSettingsRepository(context)
+        settingsRepo.updateStoreProfile("Toko Sejahtera", "Jl. Sudirman 10", "08123456", "Makasih!")
+        settingsRepo.updateOpeningCash(250000L)
+
+        repository.saveProduct(
+            ProductEntity(
+                barcode = "8990009",
+                name = "Kopi Hitam",
+                price = 12000L,
+                costPrice = 7000L,
+                stock = 30,
+                wholesalePrice = 10000L,
+                wholesaleMinQty = 10
+            )
+        )
+        val todayKey = FormatUtils.todayDateKey()
+        repository.addExpense(todayKey, "Bayar Listrik", 50000L, "Token")
+
+        val backupFile = File(context.cacheDir, "kasirku_backup_test.zip")
+        val uri = Uri.fromFile(backupFile)
+
+        val exported = com.example.data.backup.BackupManager.exportBackupToZip(context, uri, database, settingsRepo)
+        assertEquals(1, exported.productCount)
+        assertEquals(1, exported.expenseCount)
+
+        // Wipe in-memory DB & alter settings before restore
+        database.productDao().deleteAllProducts()
+        database.operationsDao().deleteAllExpenses()
+        settingsRepo.updateStoreProfile("Toko Kosong", "", "", "")
+
+        val restored = com.example.data.backup.BackupManager.restoreBackupFromZip(context, uri, database, settingsRepo)
+        assertEquals(1, restored.productCount)
+        assertEquals(1, restored.expenseCount)
+
+        val restoredProduct = repository.findProductByBarcode("8990009")
+        assertNotNull(restoredProduct)
+        assertEquals(10000L, restoredProduct?.wholesalePrice)
+        assertEquals(10, restoredProduct?.wholesaleMinQty)
+
+        val restoredSettings = settingsRepo.getSettingsOnce()
+        assertEquals("Toko Sejahtera", restoredSettings.storeName)
+        assertEquals(250000L, restoredSettings.openingCash)
+        backupFile.delete()
+    }
 }
+

@@ -1,9 +1,13 @@
 package com.example.data.local
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
+@Immutable
+@Serializable
 @Entity(
     tableName = "products",
     indices = [
@@ -20,5 +24,7 @@ data class ProductEntity(
     val costPrice: Long = 0,
     val stock: Int = 0,
     val unit: String = "pcs",
+    val wholesalePrice: Long = 0,
+    val wholesaleMinQty: Int = 0,
     val updatedAt: Long = System.currentTimeMillis()
 )

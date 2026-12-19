@@ -1,5 +1,7 @@
 package com.example.ui.reports
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ReceiptLong
@@ -33,6 +36,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +74,8 @@ import com.example.R
 import com.example.data.local.HourlySalesProjection
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionWithItems
+import com.example.printer.BluetoothPrinterManager
+import com.example.ui.components.AdminPinVerifyDialog
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.util.FormatUtils
@@ -80,18 +87,37 @@ fun ReportsScreen(
     viewModel: ReportsViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showDatePicker by remember { mutableStateOf(false) }
+    var showAddExpenseDialog by remember { mutableStateOf(false) }
     var selectedTxForReceipt by remember { mutableStateOf<TransactionWithItems?>(null) }
+    var kasbonToSettle by remember { mutableStateOf<TransactionWithItems?>(null) }
     var txToVoid by remember { mutableStateOf<TransactionWithItems?>(null) }
+    var pinProtectedAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var profitUnlocked by remember { mutableStateOf(false) }
+
+    val pinRequired = uiState.settings.adminPinEnabled && uiState.settings.adminPinHash.isNotBlank()
+
+    fun runWithOptionalPin(action: () -> Unit) {
+        if (pinRequired) {
+            pinProtectedAction = action
+        } else {
+            action()
+        }
+    }
 
     val exportReportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
-    ) { uri ->
-        uri?.let { viewModel.exportDailyReport(it) }
+    ) { uri -> uri?.let { viewModel.exportDailyReport(it) } }
+
+    val btPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.printShiftReport()
     }
 
     LaunchedEffect(uiState.statusMessage) {
@@ -112,9 +138,9 @@ fun ReportsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
+            item(key = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -127,34 +153,61 @@ fun ReportsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Rekap otomatis harian & riwayat struk",
+                            text = "Rekap otomatis, kasbon & tutup kasir",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
-                    FilledTonalButton(
-                        onClick = {
-                            exportReportLauncher.launch("Laporan_KasirKu_${uiState.selectedDateKey}.xlsx")
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("export_daily_report_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Ekspor")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconButton(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                    !BluetoothPrinterManager.hasBluetoothPermission(context)
+                                ) {
+                                    btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                                } else {
+                                    viewModel.printShiftReport()
+                                }
+                            },
+                            modifier = Modifier.testTag("print_shift_report_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Print,
+                                contentDescription = "Cetak Tutup Kasir",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                exportReportLauncher.launch("Laporan_KasirKu_${uiState.selectedDateKey}.xlsx")
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("export_daily_report_button")
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Ekspor")
+                        }
                     }
                 }
             }
 
-            // Date Navigator Card
-            item {
+            item(key = "period_tabs") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReportPeriod.entries.forEach { period ->
+                        FilterChip(
+                            selected = uiState.selectedPeriod == period,
+                            onClick = { viewModel.setPeriod(period) },
+                            label = { Text(period.label) }
+                        )
+                    }
+                }
+            }
+
+            item(key = "date_nav") {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surface,
@@ -172,10 +225,7 @@ fun ReportsScreen(
                             onClick = { viewModel.shiftDate(-1) },
                             modifier = Modifier.testTag("prev_day_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                contentDescription = "Hari sebelumnya"
-                            )
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Sebelumnya")
                         }
 
                         TextButton(
@@ -184,14 +234,14 @@ fun ReportsScreen(
                                 .weight(1f)
                                 .height(48.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.CalendarMonth,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = FormatUtils.formatDisplayDate(uiState.selectedDateKey),
+                                text = if (uiState.selectedPeriod == ReportPeriod.DAILY) {
+                                    FormatUtils.formatDisplayDate(uiState.selectedDateKey)
+                                } else {
+                                    "${uiState.startDateKey} – ${uiState.selectedDateKey}"
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -201,23 +251,18 @@ fun ReportsScreen(
                             onClick = { viewModel.shiftDate(1) },
                             modifier = Modifier.testTag("next_day_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "Hari berikutnya"
-                            )
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Berikutnya")
                         }
                     }
                 }
                 if (!isToday) {
-                    Spacer(modifier = Modifier.height(6.dp))
                     TextButton(onClick = viewModel::resetToToday) {
                         Text("Kembali ke Hari Ini")
                     }
                 }
             }
 
-            // 2x2 KPI Summary Cards
-            item {
+            item(key = "kpi_grid") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -230,29 +275,55 @@ fun ReportsScreen(
                             highlighted = true,
                             modifier = Modifier.weight(1f)
                         )
-                        KpiMetricCard(
-                            label = "Estimasi Laba",
-                            value = FormatUtils.formatRupiah(uiState.grossProfit),
-                            subValue = "Berdasarkan harga modal",
-                            highlighted = false,
+                        val showProfit = !pinRequired || profitUnlocked
+                        Surface(
+                            onClick = {
+                                if (!showProfit) {
+                                    runWithOptionalPin { profitUnlocked = true }
+                                }
+                            },
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.weight(1f)
-                        )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("Laba Bersih", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = if (showProfit) FormatUtils.formatRupiah(uiState.netProfit) else "••••••",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (showProfit) "Setelah pengeluaran" else "Tap & masukkan PIN",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         KpiMetricCard(
-                            label = "Transaksi Sukses",
-                            value = "${uiState.summary.transactionCount}",
-                            subValue = "Struk selesai hari ini",
+                            label = "Transaksi / Item",
+                            value = "${uiState.summary.transactionCount} trx • ${uiState.summary.totalItems} pcs",
+                            subValue = "Pengeluaran ${FormatUtils.formatRupiah(uiState.totalExpenses)}",
                             highlighted = false,
                             modifier = Modifier.weight(1f)
                         )
                         KpiMetricCard(
-                            label = "Barang Terjual",
-                            value = "${uiState.summary.totalItems}",
-                            subValue = "Total qty keluar",
+                            label = "Kas Laci (Est.)",
+                            value = FormatUtils.formatRupiah(uiState.expectedCashInDrawer),
+                            subValue = "Modal ${FormatUtils.formatRupiah(uiState.settings.openingCash)}",
                             highlighted = false,
                             modifier = Modifier.weight(1f)
                         )
@@ -260,8 +331,79 @@ fun ReportsScreen(
                 }
             }
 
-            // Hourly Sales Chart
-            item {
+            if (uiState.unpaidKasbon.isNotEmpty()) {
+                item(key = "kasbon_section") {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Piutang / Kasbon (${uiState.unpaidKasbon.size})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = FormatUtils.formatRupiah(uiState.unpaidKasbonTotal),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                            uiState.unpaidKasbon.forEach { k ->
+                                val tx = k.transaction
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = tx.customerName.ifBlank { "Pelanggan" },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${tx.dateKey} • ${FormatUtils.formatRupiah(tx.totalAmount)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { kasbonToSettle = k },
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("Lunasi")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "expenses_card") {
+                ExpensesListCard(
+                    expenses = uiState.expenses,
+                    totalExpenses = uiState.totalExpenses,
+                    onAddExpense = { showAddExpenseDialog = true },
+                    onDeleteExpense = { id -> runWithOptionalPin { viewModel.deleteExpense(id) } }
+                )
+            }
+
+            item(key = "hourly_chart") {
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface,
@@ -279,11 +421,11 @@ fun ReportsScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(110.dp),
+                                    .height(100.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "Belum ada penjualan tercatat pada tanggal ini.",
+                                    text = "Belum ada penjualan tercatat pada periode ini.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -293,16 +435,15 @@ fun ReportsScreen(
                                 hourlySales = uiState.hourlySales,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(130.dp)
+                                    .height(124.dp)
                             )
                         }
                     }
                 }
             }
 
-            // Payment Method Breakdown
             if (uiState.paymentBreakdown.isNotEmpty()) {
-                item {
+                item(key = "payment_breakdown") {
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surface,
@@ -313,11 +454,7 @@ fun ReportsScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "Metode Pembayaran",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Text("Metode Pembayaran", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             val maxRev = uiState.summary.totalRevenue.coerceAtLeast(1L)
                             uiState.paymentBreakdown.forEach { pm ->
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -325,11 +462,7 @@ fun ReportsScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(
-                                            text = "${pm.paymentMethod} (${pm.transactionCount}x)",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium
-                                        )
+                                        Text("${pm.paymentMethod} (${pm.transactionCount}x)", style = MaterialTheme.typography.bodyMedium)
                                         Text(
                                             text = FormatUtils.formatRupiah(pm.totalRevenue),
                                             style = MaterialTheme.typography.labelLarge,
@@ -338,9 +471,7 @@ fun ReportsScreen(
                                     }
                                     LinearProgressIndicator(
                                         progress = { (pm.totalRevenue.toFloat() / maxRev.toFloat()).coerceIn(0f, 1f) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(6.dp)
+                                        modifier = Modifier.fillMaxWidth().height(6.dp)
                                     )
                                 }
                             }
@@ -349,9 +480,8 @@ fun ReportsScreen(
                 }
             }
 
-            // Top Products
             if (uiState.topProducts.isNotEmpty()) {
-                item {
+                item(key = "top_products") {
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surface,
@@ -362,11 +492,7 @@ fun ReportsScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Produk Terlaris",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Text("Produk Terlaris", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             uiState.topProducts.forEachIndexed { index, prod ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -393,8 +519,7 @@ fun ReportsScreen(
                 }
             }
 
-            // Transaction List Header
-            item {
+            item(key = "tx_header") {
                 Text(
                     text = "Riwayat Transaksi (${uiState.transactions.size})",
                     style = MaterialTheme.typography.titleMedium,
@@ -403,7 +528,7 @@ fun ReportsScreen(
             }
 
             if (uiState.transactions.isEmpty()) {
-                item {
+                item(key = "tx_empty") {
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surface,
@@ -421,20 +546,16 @@ fun ReportsScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Assessment,
+                                        Icons.Outlined.Assessment,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
                             Spacer(modifier = Modifier.height(10.dp))
+                            Text("Belum Ada Transaksi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                text = "Belum Ada Transaksi",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "Setiap transaksi dari tab Kasir akan langsung muncul dan direkap otomatis di sini.",
+                                text = "Transaksi dari tab Kasir langsung direkap otomatis di sini.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -443,11 +564,15 @@ fun ReportsScreen(
                     }
                 }
             } else {
-                items(uiState.transactions, key = { it.transaction.id }) { txWithItems ->
+                items(
+                    items = uiState.transactions,
+                    key = { it.transaction.id },
+                    contentType = { "tx_card" }
+                ) { txWithItems ->
                     TransactionHistoryCard(
                         txWithItems = txWithItems,
                         onOpenReceipt = { selectedTxForReceipt = txWithItems },
-                        onVoid = { txToVoid = txWithItems }
+                        onVoid = { runWithOptionalPin { txToVoid = txWithItems } }
                     )
                 }
             }
@@ -462,18 +587,33 @@ fun ReportsScreen(
                 TextButton(onClick = {
                     datePickerState.selectedDateMillis?.let { viewModel.selectDateMillis(it) }
                     showDatePicker = false
-                }) {
-                    Text("Pilih")
-                }
+                }) { Text("Pilih") }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) {
-                    Text("Batal")
-                }
+                TextButton(onClick = { showDatePicker = false }) { Text("Batal") }
             }
-        ) {
-            DatePicker(state = datePickerState)
-        }
+        ) { DatePicker(state = datePickerState) }
+    }
+
+    if (showAddExpenseDialog) {
+        AddExpenseDialog(
+            onSave = { title, amount, note ->
+                viewModel.addExpense(title, amount, note)
+                showAddExpenseDialog = false
+            },
+            onDismiss = { showAddExpenseDialog = false }
+        )
+    }
+
+    kasbonToSettle?.let { k ->
+        SettleKasbonDialog(
+            txWithItems = k,
+            onConfirmSettle = { method ->
+                viewModel.settleKasbon(k.transaction.id, method)
+                kasbonToSettle = null
+            },
+            onDismiss = { kasbonToSettle = null }
+        )
     }
 
     selectedTxForReceipt?.let { tx ->
@@ -499,15 +639,22 @@ fun ReportsScreen(
                 Button(onClick = {
                     viewModel.voidTransaction(tx)
                     txToVoid = null
-                }) {
-                    Text("Batalkan Transaksi")
-                }
+                }) { Text("Batalkan Transaksi") }
             },
             dismissButton = {
-                TextButton(onClick = { txToVoid = null }) {
-                    Text("Tutup")
-                }
+                TextButton(onClick = { txToVoid = null }) { Text("Tutup") }
             }
+        )
+    }
+
+    pinProtectedAction?.let { action ->
+        AdminPinVerifyDialog(
+            storedHash = uiState.settings.adminPinHash,
+            onVerified = {
+                pinProtectedAction = null
+                action()
+            },
+            onDismiss = { pinProtectedAction = null }
         )
     }
 }
@@ -522,11 +669,8 @@ private fun KpiMetricCard(
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = if (highlighted) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
+        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+        else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
             if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
@@ -538,11 +682,7 @@ private fun KpiMetricCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleMedium,
@@ -587,7 +727,6 @@ private fun HourlySalesChart(
 
             for (h in 0 until slotCount) {
                 val x = h * (barWidth + gap)
-                // Background track
                 drawRoundRect(
                     color = trackColor.copy(alpha = 0.5f),
                     topLeft = Offset(x, 0f),
@@ -608,16 +747,9 @@ private fun HourlySalesChart(
             }
         }
         Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             listOf("00:00", "06:00", "12:00", "18:00", "23:00").forEach { label ->
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -631,6 +763,7 @@ private fun TransactionHistoryCard(
 ) {
     val tx = txWithItems.transaction
     val isVoided = tx.status == TransactionEntity.STATUS_VOIDED
+    val isUnpaid = !isVoided && tx.paymentStatus == TransactionEntity.PAYMENT_UNPAID
 
     Surface(
         onClick = onOpenReceipt,
@@ -652,31 +785,35 @@ private fun TransactionHistoryCard(
                     Icon(
                         imageVector = Icons.Outlined.ReceiptLong,
                         contentDescription = null,
-                        tint = if (isVoided) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        tint = when {
+                            isVoided -> MaterialTheme.colorScheme.error
+                            isUnpaid -> MaterialTheme.colorScheme.tertiary
+                            else -> MaterialTheme.colorScheme.primary
+                        },
                         modifier = Modifier.size(18.dp)
                     )
-                    Text(
-                        text = tx.receiptNumber,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontFamily = JetBrainsMonoFontFamily
-                    )
+                    Text(tx.receiptNumber, style = MaterialTheme.typography.labelLarge, fontFamily = JetBrainsMonoFontFamily)
                 }
 
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (isVoided) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                    color = when {
+                        isVoided -> MaterialTheme.colorScheme.errorContainer
+                        isUnpaid -> MaterialTheme.colorScheme.tertiaryContainer
+                        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                     }
                 ) {
                     Text(
-                        text = if (isVoided) "DIBATALKAN" else tx.paymentMethod,
+                        text = when {
+                            isVoided -> "DIBATALKAN"
+                            isUnpaid -> "KASBON"
+                            else -> tx.paymentMethod
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isVoided) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
+                        color = when {
+                            isVoided -> MaterialTheme.colorScheme.onErrorContainer
+                            isUnpaid -> MaterialTheme.colorScheme.onTertiaryContainer
+                            else -> MaterialTheme.colorScheme.onPrimaryContainer
                         },
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
@@ -691,9 +828,13 @@ private fun TransactionHistoryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${FormatUtils.formatTimeOnly(tx.createdAt)} • ${tx.itemCount} item",
+                    text = "${FormatUtils.formatTimeOnly(tx.createdAt)} • ${tx.itemCount} item" +
+                        if (tx.customerName.isNotBlank()) " • ${tx.customerName}" else "",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = FormatUtils.formatRupiah(tx.totalAmount),
@@ -705,25 +846,13 @@ private fun TransactionHistoryCard(
             }
 
             if (!isVoided) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    OutlinedButton(
-                        onClick = onVoid,
-                        modifier = Modifier.height(48.dp)
-                    ) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    OutlinedButton(onClick = onVoid, modifier = Modifier.height(48.dp)) {
                         Text("Batalkan", color = MaterialTheme.colorScheme.error)
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    FilledTonalButton(
-                        onClick = onOpenReceipt,
-                        modifier = Modifier.height(48.dp)
-                    ) {
+                    FilledTonalButton(onClick = onOpenReceipt, modifier = Modifier.height(48.dp)) {
                         Text("Lihat / Cetak")
                     }
                 }

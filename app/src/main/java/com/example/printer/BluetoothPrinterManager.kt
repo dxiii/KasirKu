@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import com.example.data.local.ProductEntity
 import com.example.data.local.TransactionWithItems
 import com.example.data.preferences.StoreSettings
 import com.example.util.FormatUtils
@@ -24,6 +25,19 @@ data class PairedPrinterDevice(
     val address: String
 )
 
+data class ShiftReportPrintData(
+    val periodLabel: String,
+    val transactionCount: Int,
+    val totalItems: Int,
+    val totalRevenue: Long,
+    val grossProfit: Long,
+    val totalExpenses: Long,
+    val openingCash: Long,
+    val expectedCashInDrawer: Long,
+    val unpaidKasbonTotal: Long,
+    val paymentLines: List<Pair<String, Long>>
+)
+
 object BluetoothPrinterManager {
 
     private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -37,12 +51,6 @@ object BluetoothPrinterManager {
         } else {
             true
         }
-    }
-
-    fun isBluetoothAvailableAndEnabled(context: Context): Boolean {
-        val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        val adapter = manager?.adapter ?: return false
-        return adapter.isEnabled
     }
 
     @SuppressLint("MissingPermission")
@@ -90,6 +98,27 @@ object BluetoothPrinterManager {
         return sendBytesToPrinter(context, printerAddress, bytes)
     }
 
+    suspend fun printBarcodeLabel(
+        context: Context,
+        printerAddress: String,
+        product: ProductEntity,
+        copies: Int,
+        settings: StoreSettings
+    ): Result<Unit> {
+        val bytes = buildEscPosBarcodeLabel(product, copies.coerceIn(1, 20), settings)
+        return sendBytesToPrinter(context, printerAddress, bytes)
+    }
+
+    suspend fun printShiftReport(
+        context: Context,
+        printerAddress: String,
+        report: ShiftReportPrintData,
+        settings: StoreSettings
+    ): Result<Unit> {
+        val bytes = buildEscPosShiftReport(report, settings)
+        return sendBytesToPrinter(context, printerAddress, bytes)
+    }
+
     @SuppressLint("MissingPermission")
     private suspend fun sendBytesToPrinter(
         context: Context,
@@ -119,7 +148,6 @@ object BluetoothPrinterManager {
                     adapter.cancelDiscovery()
                 }
             } catch (_: SecurityException) {
-                // Ignore if scan permission wasn't granted; connect still works for bonded devices
             }
 
             socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
@@ -128,7 +156,7 @@ object BluetoothPrinterManager {
             val outputStream = socket.outputStream
             outputStream.write(payload)
             outputStream.flush()
-            delay(350)
+            delay(300)
             Result.success(Unit)
         } catch (e: IOException) {
             Result.failure(
@@ -164,14 +192,21 @@ object BluetoothPrinterManager {
             appendLine(lineEq)
             appendLine(twoColumns("No:", tx.receiptNumber, width))
             appendLine(twoColumns("Tgl:", FormatUtils.formatDateTime(tx.createdAt), width))
-            appendLine(twoColumns("Bayar:", tx.paymentMethod, width))
+            if (tx.customerName.isNotBlank()) {
+                appendLine(twoColumns("Pelanggan:", tx.customerName, width))
+            }
+            val bayarLabel = if (tx.paymentStatus == "UNPAID") "${tx.paymentMethod} (BELUM LUNAS)" else tx.paymentMethod
+            appendLine(twoColumns("Bayar:", bayarLabel, width))
             appendLine(lineDash)
 
             txWithItems.items.forEach { item ->
                 appendLine(item.productName.take(width))
-                val qtyPrice = "${item.quantity} x ${FormatUtils.formatNumber(item.unitPrice)}"
+                val qtyPrice = "  ${item.quantity} x ${FormatUtils.formatNumber(item.unitPrice)}"
                 val sub = FormatUtils.formatNumber(item.subtotal)
-                appendLine(twoColumns("  $qtyPrice", sub, width))
+                appendLine(twoColumns(qtyPrice, sub, width))
+                if (item.itemDiscount > 0L) {
+                    appendLine(twoColumns("    Disc item", "-${FormatUtils.formatNumber(item.itemDiscount)}", width))
+                }
             }
 
             appendLine(lineDash)
@@ -184,9 +219,13 @@ object BluetoothPrinterManager {
             }
             appendLine(lineEq)
             appendLine(twoColumns("TOTAL", FormatUtils.formatRupiah(tx.totalAmount), width))
-            appendLine(twoColumns(tx.paymentMethod, FormatUtils.formatRupiah(tx.paidAmount), width))
-            if (tx.paymentMethod == "TUNAI") {
-                appendLine(twoColumns("Kembalian", FormatUtils.formatRupiah(tx.changeAmount), width))
+            if (tx.paymentStatus == "UNPAID") {
+                appendLine(twoColumns("Status", "KASBON / BELUM LUNAS", width))
+            } else {
+                appendLine(twoColumns(tx.paymentMethod, FormatUtils.formatRupiah(tx.paidAmount), width))
+                if (tx.paymentMethod == "TUNAI") {
+                    appendLine(twoColumns("Kembalian", FormatUtils.formatRupiah(tx.changeAmount), width))
+                }
             }
             appendLine(lineDash)
             if (tx.note.isNotBlank()) {
@@ -210,9 +249,7 @@ object BluetoothPrinterManager {
         fun writeRaw(vararg bytes: Int) = bytes.forEach { out.write(it) }
         fun writeText(text: String) = out.write((text + "\n").toByteArray(Charsets.ISO_8859_1))
 
-        // ESC @ Initialize
         writeRaw(0x1B, 0x40)
-        // Align center + bold + double height for store name
         writeRaw(0x1B, 0x61, 0x01)
         writeRaw(0x1B, 0x45, 0x01)
         writeRaw(0x1D, 0x21, 0x01)
@@ -220,46 +257,46 @@ object BluetoothPrinterManager {
         writeRaw(0x1D, 0x21, 0x00)
         writeRaw(0x1B, 0x45, 0x00)
 
-        if (settings.storeAddress.isNotBlank()) {
-            writeText(sanitizeAscii(settings.storeAddress))
-        }
-        if (settings.storePhone.isNotBlank()) {
-            writeText("Telp: ${sanitizeAscii(settings.storePhone)}")
-        }
+        if (settings.storeAddress.isNotBlank()) writeText(sanitizeAscii(settings.storeAddress))
+        if (settings.storePhone.isNotBlank()) writeText("Telp: ${sanitizeAscii(settings.storePhone)}")
 
-        // Align left
         writeRaw(0x1B, 0x61, 0x00)
         writeText(eq)
         writeText(twoColumns("No:", tx.receiptNumber, width))
         writeText(twoColumns("Tgl:", FormatUtils.formatDateTime(tx.createdAt), width))
-        writeText(twoColumns("Bayar:", tx.paymentMethod, width))
+        if (tx.customerName.isNotBlank()) {
+            writeText(twoColumns("Pelanggan:", sanitizeAscii(tx.customerName), width))
+        }
+        val bayarLabel = if (tx.paymentStatus == "UNPAID") "KASBON" else tx.paymentMethod
+        writeText(twoColumns("Bayar:", bayarLabel, width))
         writeText(dash)
 
         txWithItems.items.forEach { item ->
             writeText(sanitizeAscii(item.productName).take(width))
             val qtyPrice = "  ${item.quantity} x ${FormatUtils.formatNumber(item.unitPrice)}"
-            val sub = FormatUtils.formatNumber(item.subtotal)
-            writeText(twoColumns(qtyPrice, sub, width))
+            writeText(twoColumns(qtyPrice, FormatUtils.formatNumber(item.subtotal), width))
+            if (item.itemDiscount > 0L) {
+                writeText(twoColumns("    Disc item", "-${FormatUtils.formatNumber(item.itemDiscount)}", width))
+            }
         }
 
         writeText(dash)
         writeText(twoColumns("Subtotal", FormatUtils.formatRupiah(tx.subtotal), width))
-        if (tx.discount > 0L) {
-            writeText(twoColumns("Diskon", "-${FormatUtils.formatRupiah(tx.discount)}", width))
-        }
-        if (tx.taxAmount > 0L) {
-            writeText(twoColumns("Pajak (${settings.taxPercent}%)", FormatUtils.formatRupiah(tx.taxAmount), width))
-        }
+        if (tx.discount > 0L) writeText(twoColumns("Diskon", "-${FormatUtils.formatRupiah(tx.discount)}", width))
+        if (tx.taxAmount > 0L) writeText(twoColumns("Pajak (${settings.taxPercent}%)", FormatUtils.formatRupiah(tx.taxAmount), width))
         writeText(eq)
 
-        // Bold Total
         writeRaw(0x1B, 0x45, 0x01)
         writeText(twoColumns("TOTAL", FormatUtils.formatRupiah(tx.totalAmount), width))
         writeRaw(0x1B, 0x45, 0x00)
 
-        writeText(twoColumns(tx.paymentMethod, FormatUtils.formatRupiah(tx.paidAmount), width))
-        if (tx.paymentMethod == "TUNAI") {
-            writeText(twoColumns("Kembalian", FormatUtils.formatRupiah(tx.changeAmount), width))
+        if (tx.paymentStatus == "UNPAID") {
+            writeText(twoColumns("Status", "BELUM LUNAS", width))
+        } else {
+            writeText(twoColumns(tx.paymentMethod, FormatUtils.formatRupiah(tx.paidAmount), width))
+            if (tx.paymentMethod == "TUNAI") {
+                writeText(twoColumns("Kembalian", FormatUtils.formatRupiah(tx.changeAmount), width))
+            }
         }
 
         writeText(dash)
@@ -268,14 +305,93 @@ object BluetoothPrinterManager {
             writeText(dash)
         }
 
-        // Center footer
         writeRaw(0x1B, 0x61, 0x01)
         writeText(sanitizeAscii(settings.receiptFooter))
-        writeText("")
-        writeText("")
-        writeText("")
+        writeText("\n\n")
+        writeRaw(0x1D, 0x56, 0x42, 0x00)
+        return out.toByteArray()
+    }
 
-        // Partial cut (ignored gracefully by printers without cutter)
+    private fun buildEscPosBarcodeLabel(
+        product: ProductEntity,
+        copies: Int,
+        settings: StoreSettings
+    ): ByteArray {
+        val width = if (settings.paperWidthMm == 80) 48 else 32
+        val dash = "-".repeat(width)
+        val out = ByteArrayOutputStream()
+        fun writeRaw(vararg bytes: Int) = bytes.forEach { out.write(it) }
+        fun writeText(text: String) = out.write((text + "\n").toByteArray(Charsets.ISO_8859_1))
+
+        val code = sanitizeAscii(product.barcode.ifBlank { product.id.toString().padStart(6, '0') })
+        // ESC/POS Code 128 Subset B prefix: {B
+        val code128Payload = "{B$code".toByteArray(Charsets.ISO_8859_1)
+
+        repeat(copies) {
+            writeRaw(0x1B, 0x40)
+            writeRaw(0x1B, 0x61, 0x01)
+            writeRaw(0x1B, 0x45, 0x01)
+            writeText(sanitizeAscii(product.name).take(width))
+            writeRaw(0x1D, 0x21, 0x01)
+            writeText(FormatUtils.formatRupiah(product.price))
+            writeRaw(0x1D, 0x21, 0x00)
+            writeRaw(0x1B, 0x45, 0x00)
+
+            // Barcode height = 56 dots, module width = 2, HRI text below
+            writeRaw(0x1D, 0x68, 56)
+            writeRaw(0x1D, 0x77, 2)
+            writeRaw(0x1D, 0x48, 2)
+            // GS k 73 n <data>
+            writeRaw(0x1D, 0x6B, 73, code128Payload.size)
+            out.write(code128Payload)
+            writeText("")
+            writeText(dash)
+            writeText("")
+        }
+        writeRaw(0x1D, 0x56, 0x42, 0x00)
+        return out.toByteArray()
+    }
+
+    private fun buildEscPosShiftReport(
+        report: ShiftReportPrintData,
+        settings: StoreSettings
+    ): ByteArray {
+        val width = if (settings.paperWidthMm == 80) 48 else 32
+        val dash = "-".repeat(width)
+        val eq = "=".repeat(width)
+        val out = ByteArrayOutputStream()
+        fun writeRaw(vararg bytes: Int) = bytes.forEach { out.write(it) }
+        fun writeText(text: String) = out.write((text + "\n").toByteArray(Charsets.ISO_8859_1))
+
+        writeRaw(0x1B, 0x40)
+        writeRaw(0x1B, 0x61, 0x01)
+        writeRaw(0x1B, 0x45, 0x01)
+        writeText("TUTUP KASIR / Z-REPORT")
+        writeText(sanitizeAscii(settings.storeName.uppercase()))
+        writeRaw(0x1B, 0x45, 0x00)
+        writeText(sanitizeAscii(report.periodLabel))
+        writeRaw(0x1B, 0x61, 0x00)
+        writeText(eq)
+        writeText(twoColumns("Dicetak:", FormatUtils.formatDateTime(System.currentTimeMillis()), width))
+        writeText(twoColumns("Transaksi:", "${report.transactionCount}", width))
+        writeText(twoColumns("Barang Terjual:", "${report.totalItems} qty", width))
+        writeText(dash)
+        writeText(twoColumns("Total Omzet", FormatUtils.formatRupiah(report.totalRevenue), width))
+        writeText(twoColumns("Est. Laba Kotor", FormatUtils.formatRupiah(report.grossProfit), width))
+        writeText(twoColumns("Pengeluaran", "-${FormatUtils.formatRupiah(report.totalExpenses)}", width))
+        if (report.unpaidKasbonTotal > 0L) {
+            writeText(twoColumns("Piutang Kasbon", FormatUtils.formatRupiah(report.unpaidKasbonTotal), width))
+        }
+        writeText(dash)
+        report.paymentLines.forEach { (method, total) ->
+            writeText(twoColumns(method, FormatUtils.formatRupiah(total), width))
+        }
+        writeText(eq)
+        writeText(twoColumns("Modal Kas Awal", FormatUtils.formatRupiah(report.openingCash), width))
+        writeRaw(0x1B, 0x45, 0x01)
+        writeText(twoColumns("KAS HARUS ADA", FormatUtils.formatRupiah(report.expectedCashInDrawer), width))
+        writeRaw(0x1B, 0x45, 0x00)
+        writeText("\n\n")
         writeRaw(0x1D, 0x56, 0x42, 0x00)
         return out.toByteArray()
     }
@@ -290,7 +406,7 @@ object BluetoothPrinterManager {
         writeRaw(0x1B, 0x40)
         writeRaw(0x1B, 0x61, 0x01)
         writeRaw(0x1B, 0x45, 0x01)
-        writeText("TES CETAK KASIRKU")
+        writeText("TES CETAK KASIRKU v2.0")
         writeRaw(0x1B, 0x45, 0x00)
         writeText(sanitizeAscii(settings.storeName))
         writeRaw(0x1B, 0x61, 0x00)
@@ -301,9 +417,7 @@ object BluetoothPrinterManager {
         writeText(dash)
         writeRaw(0x1B, 0x61, 0x01)
         writeText("Printer thermal terhubung.")
-        writeText("")
-        writeText("")
-        writeText("")
+        writeText("\n\n")
         writeRaw(0x1D, 0x56, 0x42, 0x00)
         return out.toByteArray()
     }

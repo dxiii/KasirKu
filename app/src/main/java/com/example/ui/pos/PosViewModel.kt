@@ -1,8 +1,10 @@
 package com.example.ui.pos
 
 import android.app.Application
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.HeldOrderEntity
 import com.example.data.local.KasirDatabase
 import com.example.data.local.ProductEntity
 import com.example.data.local.TransactionWithItems
@@ -12,20 +14,25 @@ import com.example.data.repository.CartEntry
 import com.example.data.repository.PosRepository
 import com.example.printer.BluetoothPrinterManager
 import com.example.util.FormatUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class PosUiState(
     val products: List<ProductEntity> = emptyList(),
     val categories: List<String> = emptyList(),
     val selectedCategory: String = "Semua",
     val searchQuery: String = "",
     val cartItems: List<CartEntry> = emptyList(),
+    val cartQtyByProductId: Map<Long, Int> = emptyMap(),
+    val heldOrders: List<HeldOrderEntity> = emptyList(),
     val subtotal: Long = 0L,
     val discountAmount: Long = 0L,
     val taxAmount: Long = 0L,
@@ -63,16 +70,16 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         searchQuery,
         selectedCategory
     ) { products, categories, query, cat ->
+        val q = query.trim()
         val filtered = products.filter { product ->
             val matchesCat = cat == "Semua" || product.category.equals(cat, ignoreCase = true)
-            val q = query.trim()
             val matchesQuery = q.isEmpty() ||
                 product.name.contains(q, ignoreCase = true) ||
                 product.barcode.contains(q, ignoreCase = true)
             matchesCat && matchesQuery
         }
         Triple(filtered, listOf("Semua") + categories.distinct(), Pair(query, cat))
-    }
+    }.flowOn(Dispatchers.Default)
 
     private val transientFlow = combine(
         pendingScannedProduct,
@@ -84,14 +91,22 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         TransientSnapshot(pendingProd, feedback, missingCode, completedTx, msg)
     }
 
-    val uiState: StateFlow<PosUiState> = combine(
-        filterFlow,
+    private val cartAndOrdersFlow = combine(
         cartMap,
         discountAmount,
+        repository.allHeldOrders
+    ) { cart, discount, heldOrders ->
+        Triple(cart, discount, heldOrders)
+    }
+
+    val uiState: StateFlow<PosUiState> = combine(
+        filterFlow,
+        cartAndOrdersFlow,
         settingsRepo.settingsFlow,
         transientFlow
-    ) { (filteredProducts, categories, queryAndCat), cart, discount, settings, transient ->
+    ) { (filteredProducts, categories, queryAndCat), (cart, discount, heldOrders), settings, transient ->
         val entries = cart.values.toList()
+        val qtyMap = entries.associate { it.product.id to it.quantity }
         val subtotal = entries.sumOf { it.subtotal }
         val safeDiscount = discount.coerceIn(0L, subtotal)
         val taxableBase = (subtotal - safeDiscount).coerceAtLeast(0L)
@@ -106,6 +121,8 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             selectedCategory = queryAndCat.second,
             searchQuery = queryAndCat.first,
             cartItems = entries,
+            cartQtyByProductId = qtyMap,
+            heldOrders = heldOrders,
             subtotal = subtotal,
             discountAmount = safeDiscount,
             taxAmount = tax,
@@ -118,11 +135,13 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             completedTransaction = transient.completedTx,
             statusMessage = transient.msg
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = PosUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = PosUiState()
+        )
 
     fun onSearchQueryChange(query: String) {
         searchQuery.value = query
@@ -138,7 +157,11 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             val mutable = current.toMutableMap()
             val existing = mutable[product.id]
             val nextQty = (existing?.quantity ?: 0) + quantityToAdd
-            mutable[product.id] = CartEntry(product = product, quantity = nextQty)
+            mutable[product.id] = CartEntry(
+                product = product,
+                quantity = nextQty,
+                itemDiscount = existing?.itemDiscount ?: 0L
+            )
             mutable
         }
     }
@@ -158,6 +181,17 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateCartItemDiscount(productId: Long, discountAmount: Long) {
+        cartMap.update { current ->
+            val mutable = current.toMutableMap()
+            val existing = mutable[productId]
+            if (existing != null) {
+                mutable[productId] = existing.copy(itemDiscount = discountAmount.coerceAtLeast(0L))
+            }
+            mutable
+        }
+    }
+
     fun clearCart() {
         cartMap.value = emptyMap()
         discountAmount.value = 0L
@@ -165,6 +199,44 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDiscount(amount: Long) {
         discountAmount.value = amount.coerceAtLeast(0L)
+    }
+
+    // Hold / Resume Pending Order
+    fun holdCurrentCart(label: String) {
+        val state = uiState.value
+        if (state.cartItems.isEmpty()) return
+        viewModelScope.launch {
+            repository.holdCurrentCart(
+                label = label,
+                cartItems = state.cartItems,
+                discountAmount = state.discountAmount,
+                note = ""
+            )
+            clearCart()
+            statusMessage.value = "Keranjang disimpan sementara (${label.ifBlank { "Antrean" }})."
+        }
+    }
+
+    fun resumeHeldOrder(order: HeldOrderEntity) {
+        viewModelScope.launch {
+            val decoded = repository.decodeHeldOrderItems(order)
+            if (decoded.isNotEmpty()) {
+                cartMap.value = decoded.associateBy { it.product.id }
+                discountAmount.value = order.discountAmount
+                repository.deleteHeldOrder(order.id)
+                statusMessage.value = "Antrean \"${order.label}\" dimuat kembali ke keranjang."
+            } else {
+                repository.deleteHeldOrder(order.id)
+                statusMessage.value = "Data antrean tidak dapat dibaca."
+            }
+        }
+    }
+
+    fun deleteHeldOrder(orderId: Long) {
+        viewModelScope.launch {
+            repository.deleteHeldOrder(orderId)
+            statusMessage.value = "Antrean tersimpan dihapus."
+        }
     }
 
     fun handleBarcodesDetected(codes: List<String>, fromManualInput: Boolean = false) {
@@ -205,7 +277,10 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         val product = pendingScannedProduct.value ?: return
         val safeQty = quantity.coerceAtLeast(1)
         addProductToCart(product, safeQty)
-        scannerFeedback.value = "+$safeQty ${product.name} (${FormatUtils.formatRupiah(product.price * safeQty)})"
+        val effectiveUnit = if (product.wholesalePrice > 0 && product.wholesaleMinQty > 0 && safeQty >= product.wholesaleMinQty) {
+            product.wholesalePrice
+        } else product.price
+        scannerFeedback.value = "+$safeQty ${product.name} (${FormatUtils.formatRupiah(effectiveUnit * safeQty)})"
         pendingScannedProduct.value = null
         resetUnrecognizedStability()
     }
@@ -245,7 +320,8 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     fun checkout(
         paidAmount: Long,
         paymentMethod: String,
-        note: String
+        note: String,
+        customerName: String
     ) {
         val state = uiState.value
         if (state.cartItems.isEmpty()) return
@@ -257,7 +333,8 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
                 taxAmount = state.taxAmount,
                 paidAmount = paidAmount,
                 paymentMethod = paymentMethod,
-                note = note
+                note = note,
+                customerName = customerName
             )
             clearCart()
             completedTransaction.value = resultTx

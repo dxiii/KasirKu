@@ -1,6 +1,11 @@
 package com.example.ui.pos
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.PauseCircleOutline
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingBag
@@ -34,6 +40,7 @@ import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -88,6 +95,7 @@ fun PosScreen(
     var showScanner by remember { mutableStateOf(false) }
     var showCompactCartSheet by remember { mutableStateOf(false) }
     var showPaymentDialog by remember { mutableStateOf(false) }
+    var showHeldOrdersDialog by remember { mutableStateOf(false) }
     var quickCreateBarcode by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(uiState.statusMessage) {
@@ -107,11 +115,7 @@ fun PosScreen(
                 .padding(innerPadding)
         ) {
             val isWideScreen = maxWidth >= 720.dp
-            val gridColumns = when {
-                maxWidth >= 1000.dp -> 3
-                maxWidth >= 600.dp -> 2
-                else -> 2
-            }
+            val gridColumns = if (maxWidth >= 1000.dp) 3 else 2
 
             Row(
                 modifier = Modifier
@@ -119,13 +123,11 @@ fun PosScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Catalog Column
                 Column(
                     modifier = Modifier
                         .weight(if (isWideScreen) 0.62f else 1f)
                         .fillMaxHeight()
                 ) {
-                    // Header + Quick Camera Scan CTA
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -140,10 +142,30 @@ fun PosScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Kasir Offline • Scan & Transaksi",
+                                text = "Kasir Offline v2.0 • 120Hz",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+
+                        if (uiState.heldOrders.isNotEmpty()) {
+                            IconButton(
+                                onClick = { showHeldOrdersDialog = true },
+                                modifier = Modifier.testTag("open_held_orders_button")
+                            ) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge { Text(uiState.heldOrders.size.toString()) }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PauseCircleOutline,
+                                        contentDescription = "Antrean tersimpan",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
                         }
 
                         Button(
@@ -168,24 +190,15 @@ fun PosScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Search Bar
                     OutlinedTextField(
                         value = uiState.searchQuery,
                         onValueChange = viewModel::onSearchQueryChange,
                         placeholder = { Text(stringResource(R.string.search_products_hint)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = null
-                            )
-                        },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         trailingIcon = {
                             if (uiState.searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Clear,
-                                        contentDescription = "Hapus pencarian"
-                                    )
+                                    Icon(Icons.Filled.Clear, contentDescription = "Hapus pencarian")
                                 }
                             }
                         },
@@ -196,14 +209,16 @@ fun PosScreen(
                             .testTag("pos_search_input")
                     )
 
-                    // Category Filter Chips
                     if (uiState.categories.size > 1) {
                         Spacer(modifier = Modifier.height(8.dp))
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(vertical = 2.dp)
                         ) {
-                            items(uiState.categories) { cat ->
+                            items(
+                                items = uiState.categories,
+                                key = { it }
+                            ) { cat ->
                                 FilterChip(
                                     selected = uiState.selectedCategory == cat,
                                     onClick = { viewModel.onCategorySelected(cat) },
@@ -215,7 +230,6 @@ fun PosScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Product Grid or Empty State
                     Box(modifier = Modifier.weight(1f)) {
                         if (uiState.products.isEmpty()) {
                             PosEmptyCatalogState(
@@ -228,9 +242,6 @@ fun PosScreen(
                                 onOpenScanner = { showScanner = true }
                             )
                         } else {
-                            val qtyMap = remember(uiState.cartItems) {
-                                uiState.cartItems.associate { it.product.id to it.quantity }
-                            }
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(gridColumns),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -240,20 +251,25 @@ fun PosScreen(
                                 ),
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                                items(uiState.products, key = { it.id }) { product ->
+                                items(
+                                    items = uiState.products,
+                                    key = { it.id },
+                                    contentType = { "pos_product" }
+                                ) { product ->
                                     PosProductCard(
                                         product = product,
-                                        qtyInCart = qtyMap[product.id] ?: 0,
+                                        qtyInCart = uiState.cartQtyByProductId[product.id] ?: 0,
                                         onClick = { viewModel.addProductToCart(product) }
                                     )
                                 }
                             }
                         }
 
-                        // Compact Phone Floating Cart Summary Bar
                         if (!isWideScreen) {
                             this@Column.AnimatedVisibility(
                                 visible = uiState.totalItemCount > 0,
+                                enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { it / 2 },
+                                exit = fadeOut(tween(120)) + slideOutVertically(tween(150)) { it / 2 },
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(bottom = 8.dp)
@@ -262,8 +278,7 @@ fun PosScreen(
                                     onClick = { showCompactCartSheet = true },
                                     shape = RoundedCornerShape(18.dp),
                                     color = MaterialTheme.colorScheme.primary,
-                                    tonalElevation = 8.dp,
-                                    shadowElevation = 6.dp,
+                                    shadowElevation = 4.dp,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("compact_cart_summary_bar")
@@ -318,11 +333,12 @@ fun PosScreen(
                     }
                 }
 
-                // Tablet / Foldable Side-by-Side Live Cart Panel
                 if (isWideScreen) {
                     CartPanelContent(
                         uiState = uiState,
                         onUpdateQty = viewModel::updateCartQuantity,
+                        onUpdateItemDiscount = viewModel::updateCartItemDiscount,
+                        onHoldCart = viewModel::holdCurrentCart,
                         onClearCart = viewModel::clearCart,
                         onOpenPayment = { showPaymentDialog = true },
                         modifier = Modifier
@@ -343,6 +359,11 @@ fun PosScreen(
             CartPanelContent(
                 uiState = uiState,
                 onUpdateQty = viewModel::updateCartQuantity,
+                onUpdateItemDiscount = viewModel::updateCartItemDiscount,
+                onHoldCart = { label ->
+                    viewModel.holdCurrentCart(label)
+                    showCompactCartSheet = false
+                },
                 onClearCart = {
                     viewModel.clearCart()
                     showCompactCartSheet = false
@@ -359,13 +380,25 @@ fun PosScreen(
         }
     }
 
+    if (showHeldOrdersDialog) {
+        HeldOrdersDialog(
+            orders = uiState.heldOrders,
+            onResume = { order ->
+                viewModel.resumeHeldOrder(order)
+                showHeldOrdersDialog = false
+            },
+            onDelete = viewModel::deleteHeldOrder,
+            onDismiss = { showHeldOrdersDialog = false }
+        )
+    }
+
     if (showPaymentDialog) {
         PaymentCheckoutDialog(
             uiState = uiState,
             onDiscountChange = viewModel::setDiscount,
-            onConfirmPayment = { paid, method, note ->
+            onConfirmPayment = { paid, method, note, customer ->
                 showPaymentDialog = false
-                viewModel.checkout(paid, method, note)
+                viewModel.checkout(paid, method, note, customer)
             },
             onDismiss = { showPaymentDialog = false }
         )
@@ -373,7 +406,7 @@ fun PosScreen(
 
     if (showScanner) {
         val existingQtyInCart = uiState.pendingScannedProduct?.let { pending ->
-            uiState.cartItems.firstOrNull { it.product.id == pending.id }?.quantity ?: 0
+            uiState.cartQtyByProductId[pending.id] ?: 0
         } ?: 0
 
         BarcodeScannerDialog(
@@ -400,7 +433,6 @@ fun PosScreen(
         )
     }
 
-    // Prompt if scanned barcode isn't in catalog yet
     uiState.unrecognizedBarcode?.let { missingCode ->
         AlertDialog(
             onDismissRequest = viewModel::dismissUnrecognizedBarcode,
@@ -456,6 +488,8 @@ private fun PosProductCard(
     onClick: () -> Unit
 ) {
     val isSelected = qtyInCart > 0
+    val hasWholesale = product.wholesalePrice > 0L && product.wholesaleMinQty > 0
+
     Surface(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
@@ -472,7 +506,6 @@ private fun PosProductCard(
                 MaterialTheme.colorScheme.outlineVariant
             }
         ),
-        tonalElevation = if (isSelected) 3.dp else 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -484,18 +517,36 @@ private fun PosProductCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f, fill = false)
                 ) {
-                    Text(
-                        text = product.category,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = product.category,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    if (hasWholesale) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer
+                        ) {
+                            Text(
+                                text = "Grosir",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
 
                 if (qtyInCart > 0) {

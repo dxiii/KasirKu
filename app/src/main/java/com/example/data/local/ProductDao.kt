@@ -46,9 +46,15 @@ interface ProductDao {
     @Query("DELETE FROM products WHERE id = :id")
     suspend fun deleteProductById(id: Long)
 
+    @Query("DELETE FROM products")
+    suspend fun deleteAllProducts()
+
     @Query("UPDATE products SET stock = MAX(0, stock - :quantity), updatedAt = :updatedAt WHERE id = :productId")
     suspend fun decrementStock(productId: Long, quantity: Int, updatedAt: Long = System.currentTimeMillis())
 
     @Query("UPDATE products SET stock = stock + :quantity, updatedAt = :updatedAt WHERE id = :productId")
     suspend fun incrementStock(productId: Long, quantity: Int, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE products SET stock = MAX(0, :newStock), updatedAt = :updatedAt WHERE id = :productId")
+    suspend fun setStock(productId: Long, newStock: Int, updatedAt: Long = System.currentTimeMillis())
 }

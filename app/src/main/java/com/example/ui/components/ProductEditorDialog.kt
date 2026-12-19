@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +51,12 @@ fun ProductEditorDialog(
     }
     var costText by remember(initialProduct) {
         mutableStateOf(initialProduct?.costPrice?.takeIf { it > 0 }?.toString().orEmpty())
+    }
+    var wholesalePriceText by remember(initialProduct) {
+        mutableStateOf(initialProduct?.wholesalePrice?.takeIf { it > 0 }?.toString().orEmpty())
+    }
+    var wholesaleMinText by remember(initialProduct) {
+        mutableStateOf(initialProduct?.wholesaleMinQty?.takeIf { it > 0 }?.toString().orEmpty())
     }
     var stockText by remember(initialProduct) {
         mutableStateOf(initialProduct?.stock?.toString() ?: "10")
@@ -134,6 +141,36 @@ fun ProductEditorDialog(
                     )
                 }
 
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = "Harga Grosir (Opsional)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = wholesalePriceText,
+                        onValueChange = { v -> wholesalePriceText = v.filter { it.isDigit() } },
+                        label = { Text("Harga Grosir") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = wholesaleMinText,
+                        onValueChange = { v -> wholesaleMinText = v.filter { it.isDigit() } },
+                        label = { Text("Min. Qty") },
+                        placeholder = { Text("mis. 6") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -190,7 +227,9 @@ fun ProductEditorDialog(
                                     price = parsedPrice,
                                     costPrice = costText.filter { it.isDigit() }.toLongOrNull() ?: 0L,
                                     stock = stockText.filter { it.isDigit() }.toIntOrNull() ?: 0,
-                                    unit = unit.trim().ifBlank { "pcs" }
+                                    unit = unit.trim().ifBlank { "pcs" },
+                                    wholesalePrice = wholesalePriceText.filter { it.isDigit() }.toLongOrNull() ?: 0L,
+                                    wholesaleMinQty = wholesaleMinText.filter { it.isDigit() }.toIntOrNull() ?: 0
                                 )
                             )
                         },
