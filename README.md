@@ -4,6 +4,20 @@ Aplikasi kasir (Point of Sale / POS) Android yang berjalan **100% offline** deng
 
 ---
 
+## Download APK
+
+File `.apk` hasil build otomatis tersedia di halaman **Releases** repositori GitHub ini:
+
+1. Buka tab **Releases** di sisi kanan halaman repositori GitHub.
+2. Pilih rilis terbaru (**Latest** / `v1.0.0`).
+3. Unduh file **`KasirKu-*.apk`** pada bagian **Assets**, lalu pasang di perangkat Android Anda (minimal Android 7.0 / API 24).
+
+> **Build Otomatis (GitHub Actions):** Workflow `.github/workflows/build-release.yml` akan otomatis menjalankan pengujian dan membangun APK ke halaman **Releases** setiap kali ada *push* ke branch `main`, pembuatan tag versi (`v*`), atau dijalankan manual dari tab **Actions → Build & Release APK → Run workflow**.
+>
+> Untuk menghasilkan **Release APK** yang ditandatangani kunci rilis Anda sendiri, tambahkan *Repository Secrets* berikut: `KEYSTORE_BASE64`, `STORE_PASSWORD`, dan `KEY_PASSWORD`. Jika belum diatur, workflow otomatis membangun APK yang tetap siap diinstal menggunakan *debug keystore*.
+
+---
+
 ## Fitur Utama
 
 - **Kasir & Keranjang Belanja Offline**
