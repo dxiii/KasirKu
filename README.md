@@ -1,4 +1,4 @@
-# KasirKu v2.0
+# KasirKu v1.1.0
 
 Aplikasi kasir (Point of Sale / POS) Android yang berjalan **100% offline** dengan tampilan minimalis modern, ringan, dan mendukung layar **120 Hz / 120 fps**. Dibangun menggunakan **Kotlin** dan **Jetpack Compose (Material Design 3)**.
 
